@@ -1,5 +1,5 @@
 # app/crud/crud_chat.py
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
@@ -47,7 +47,7 @@ def list_messages(db: Session, session_id: int) -> List[ChatMessage]:
 
 
 def add_message(db: Session, session: ChatSession, role: str, content: str,
-                sources: Optional[Sequence[str]] = None) -> ChatMessage:
+                sources: Optional[Sequence[Dict]] = None) -> ChatMessage:
     message = ChatMessage(
         session_id=session.id,
         role=role,

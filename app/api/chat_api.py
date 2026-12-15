@@ -5,7 +5,7 @@ Phase 9부터 대화는 DB에 남는다. 이력은 요청 본문이 아니라 DB
 클라이언트가 과거 대화를 들고 다니지 않아도 맥락이 이어진다.
 """
 import json
-from typing import AsyncIterator, List, Optional, Tuple
+from typing import AsyncIterator, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -128,6 +128,7 @@ def send_message(session_id: int, request: MessageRequest,
         raise HTTPException(
             status_code=502, detail=GENERATION_ERROR_MESSAGE) from e
 
+    sources = crud_lessons.resolve_source_lessons(db, sources)
     crud_chat.add_message(db, session, "assistant", answer, sources)
 
     return ChatResponse(answer=answer, sources=sources)
@@ -151,7 +152,7 @@ async def answer_stream(question: str, history: List[ChatTurn],
     중도 이탈(제너레이터 close)도 `finally`를 타므로 부분 답변이 보존된다.
     """
     chunks: List[str] = []
-    sources: List[str] = []
+    sources: List[Dict] = []
 
     try:
         async for event in tutor_agent.astream_tutor(
@@ -160,7 +161,9 @@ async def answer_stream(question: str, history: List[ChatTurn],
                 chunks.append(event["content"])
                 yield _sse(event)
             elif event["type"] == "sources":
-                sources = event["sources"]
+                with session_scope() as fresh_db:
+                    sources = crud_lessons.resolve_source_lessons(
+                        fresh_db, event["sources"])
                 yield _sse({"type": "done", "sources": sources})
     except tutor_agent.TutorError as e:
         # 내부 오류 상세는 서버 로그로만. 클라이언트는 무한 대기 대신 error를 받는다.

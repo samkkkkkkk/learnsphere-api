@@ -51,7 +51,8 @@ def search_similar(query: str, top_k: int = 5,
         level: 지정하면 해당 레벨의 문서로만 한정합니다.
 
     Returns:
-        [{'text', 'title', 'source', 'score'}] — 점수 내림차순. 실패 시 빈 리스트.
+        [{'text', 'title', 'source', 'sub_category', 'score'}] — 점수 내림차순.
+        실패 시 빈 리스트.
     """
     query_filter = None
     if level is not None:
@@ -81,6 +82,7 @@ def search_similar(query: str, top_k: int = 5,
             "text": payload.get("text", ""),
             "title": payload.get("title", ""),
             "source": payload.get("source", ""),
+            "sub_category": payload.get("sub_category", ""),
             "score": point.score,
         })
     return results

@@ -6,10 +6,12 @@
 전환(finalize/restore/activate)은 항상 "기존 current 해제 → 새 current 지정" 순서의
 단일 트랜잭션으로 수행한다.
 """
+import posixpath
 import re
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Optional, Sequence
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..models.models import Lesson, LessonGeneration, LessonVersion
@@ -228,6 +230,55 @@ def get_lesson_index(db: Session) -> dict:
             'number': version.position,
         })
     return index
+
+
+def _learn_doc_slug(source_path: str) -> Optional[str]:
+    """학습 코스 문서 경로의 파일명을 slug로 뽑는다.
+
+    'src/content/learn/you-might-not-need-an-effect.md' → 'you-might-not-need-an-effect'.
+    레슨은 학습 코스(learn) 문서로만 만들어지므로 그 외 경로는 None이다.
+    """
+    directory, filename = posixpath.split(source_path.replace("\\", "/"))
+    if "learn" not in directory.split("/") or not filename:
+        return None
+    return posixpath.splitext(filename)[0].lower()
+
+
+def resolve_source_lessons(db: Session, sources: Sequence[Dict]) -> List[Dict]:
+    """튜터 출처({'title', 'source'})를 지금 볼 수 있는 레슨에 연결한다.
+
+    1순위는 제목 = lessons.topic(Qdrant 원본 토픽명)이다. 파일 import 레슨은 topic이
+    번역된 제목이라 원본 제목과 다를 수 있어, 안 맞으면 원문 파일명 = slug로 찾는다.
+
+    Returns:
+        [{'title', 'lesson_id', 'level'}] — 출처 순서 유지. 연결되는 레슨이 없으면
+        lesson_id/level은 None.
+    """
+    if not sources:
+        return []
+
+    titles = [source["title"] for source in sources]
+    slugs = [slug for slug in (_learn_doc_slug(source.get("source") or "")
+                               for source in sources) if slug]
+    lessons = (db.query(Lesson)
+               .join(LessonVersion, (LessonVersion.lesson_id == Lesson.id)
+                     & LessonVersion.is_current.is_(True))
+               .filter(Lesson.archived_at.is_(None),
+                       or_(Lesson.topic.in_(titles), Lesson.slug.in_(slugs)))
+               .all())
+    by_topic = {lesson.topic: lesson for lesson in lessons if lesson.topic}
+    by_slug = {lesson.slug: lesson for lesson in lessons}
+
+    resolved = []
+    for source in sources:
+        lesson = (by_topic.get(source["title"])
+                  or by_slug.get(_learn_doc_slug(source.get("source") or "")))
+        resolved.append({
+            "title": source["title"],
+            "lesson_id": lesson.id if lesson else None,
+            "level": lesson.level if lesson else None,
+        })
+    return resolved
 
 
 def get_lesson_detail(db: Session, lesson_id: int) -> Optional[dict]:
