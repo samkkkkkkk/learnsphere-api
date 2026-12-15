@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langgraph.graph import END, START, StateGraph
 
 from ..core import llm
+from ..core.taxonomy import LEVEL_TO_SUBCATEGORIES
 from ..schemas.chat import ChatTurn
 from ..services import qdrant_service
 
@@ -29,8 +30,19 @@ SYSTEM_PROMPT = (
     "당신은 React를 가르치는 한국어 튜터입니다.\n"
     "아래 '참고 문서'를 근거로 학습자의 질문에 정확하고 이해하기 쉽게 답하세요.\n"
     "참고 문서에 없는 내용은 지어내지 말고, 모르면 모른다고 말하세요.\n"
+    "답변에 참고 문서의 제목을 쓰거나 '~문서에서는'처럼 출처를 언급하지 마세요. "
+    "출처는 화면에 따로 표시됩니다.\n"
+    "참고 문서의 레벨이 현재 레슨보다 높으면 학습자가 그 개념을 아직 모를 수 있습니다. "
+    "그 개념을 쓸 때는 이미 안다고 가정하지 말고 한두 문장으로 풀어서 설명하세요.\n"
     "코드를 보여줄 때는 마크다운 코드 블록을 사용하세요."
 )
+
+# 검색 문서의 sub_category → 학습 레벨. 참고 문서 라벨에 레벨을 붙이는 데 쓴다.
+_SUBCATEGORY_TO_LEVEL = {
+    sub_category: level
+    for level, sub_categories in LEVEL_TO_SUBCATEGORIES.items()
+    for sub_category in sub_categories
+}
 
 
 class TutorError(Exception):
@@ -56,6 +68,12 @@ def _get_llm() -> BaseChatModel:
     return _llm
 
 
+def _doc_label(doc: Dict) -> str:
+    """참고 문서 블록의 라벨. 학습 코스 문서면 레슨 컨텍스트와 같은 형식으로 레벨을 붙인다."""
+    level = _SUBCATEGORY_TO_LEVEL.get(doc.get("sub_category", ""))
+    return f"{doc['title']} (레벨: {level})" if level else doc["title"]
+
+
 def _build_context(state: TutorState) -> str:
     """레슨 본문 + 검색 문서를 하나의 참고 자료 블록으로 조립한다.
 
@@ -68,7 +86,7 @@ def _build_context(state: TutorState) -> str:
         blocks.append(f"[현재 학습 중인 레슨]\n{lesson_context}")
 
     for doc in state.get("retrieved") or []:
-        blocks.append(f"[{doc['title']}]\n{doc['text']}")
+        blocks.append(f"[{_doc_label(doc)}]\n{doc['text']}")
 
     if not blocks:
         return "(참고 문서를 찾지 못했습니다. 일반적인 React 지식으로 답하되, 불확실하면 그렇다고 밝히세요.)"

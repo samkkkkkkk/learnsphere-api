@@ -8,6 +8,7 @@ import asyncio
 import pytest
 
 from app.agents import tutor_agent
+from app.core.taxonomy import LEVEL_TO_SUBCATEGORIES
 from app.schemas.chat import ChatTurn
 from app.services import qdrant_service
 
@@ -113,6 +114,33 @@ def test_tutor_puts_lesson_context_before_retrieved_docs(spy):
 
     system_prompt = spy["messages"][0].content
     assert system_prompt.index("조건부 렌더링") < system_prompt.index("리스트와 key")
+
+
+def test_retrieved_doc_label_includes_level():
+    advanced_doc = {"text": "Effect 없이 이벤트 핸들러에서 처리합니다.",
+                    "title": "You Might Not Need An Effect",
+                    "sub_category": LEVEL_TO_SUBCATEGORIES["고급"][0]}
+    messages = tutor_agent.build_messages({
+        "question": "부모에게 값 전달하려면?", "history": [],
+        "retrieved": [advanced_doc],
+    })
+
+    assert "[You Might Not Need An Effect (레벨: 고급)]" in messages[0].content
+
+
+def test_retrieved_doc_label_without_level_for_non_course_doc():
+    # 레퍼런스 문서나 sub_category가 없는 문서는 레벨 없이 제목만 붙인다
+    reference_doc = {"text": "useState는 state 변수를 선언합니다.",
+                     "title": "useState", "sub_category": "React 핵심 API"}
+    messages = tutor_agent.build_messages({
+        "question": "useState가 뭐야?", "history": [],
+        "retrieved": [reference_doc, SAMPLE_DOCS[2]],
+    })
+
+    system_prompt = messages[0].content
+    assert "[useState]\n" in system_prompt
+    assert "[State]\n" in system_prompt
+    assert "레벨: " not in system_prompt.split("=== 참고 문서 ===")[1]
 
 
 def test_history_truncated_to_last_10():

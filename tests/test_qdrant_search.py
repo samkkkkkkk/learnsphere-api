@@ -78,8 +78,9 @@ def test_search_similar_sorted_by_score_desc(search_client):
 def test_search_similar_result_shape(search_client):
     results = qdrant_service.search_similar("useState 알려줘", top_k=1)
 
-    assert set(results[0]) == {"text", "title", "source", "score"}
+    assert set(results[0]) == {"text", "title", "source", "sub_category", "score"}
     assert results[0]["source"] == "/learn/usestate"
+    assert results[0]["sub_category"] == BEGINNER_SUB
 
 
 def test_search_similar_filters_by_level(search_client):
