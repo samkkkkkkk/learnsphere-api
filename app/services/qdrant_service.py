@@ -9,12 +9,14 @@ from ..core.taxonomy import LEVEL_TO_SUBCATEGORIES
 from . import embedding_service
 
 # --- 설정 ---
-QDRANT_URL = os.getenv("QDRANT_URL")
-QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
+# 기본값은 docker-compose.yml의 qdrant 서비스(셀프호스팅)다.
+QDRANT_URL = os.getenv("QDRANT_URL") or "http://localhost:6333"
+# 셀프호스팅은 인증 없이 띄울 수 있으므로 키는 선택이다. 빈 값이면 None으로
+# 바꿔 api-key 헤더를 아예 보내지 않는다.
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY") or None
 # 인덱싱 스크립트(index_data.py)와 동일한 환경 변수를 공유합니다.
-# 기본값은 OpenAI 임베딩(1536차원)으로 재인덱싱한 신규 컬렉션. 구 컬렉션
-# react-docs-complete(sentence-transformers 384차원)는 호환되지 않는다.
-COLLECTION_NAME = os.getenv("QDRANT_COLLECTION", "react-docs-openai")
+# 기본값은 KURE-v3 임베딩(2048차원) 컬렉션. 
+COLLECTION_NAME = os.getenv("QDRANT_COLLECTION", "react-docs-kure-v3")
 
 # --- Qdrant 클라이언트 초기화 ---
 qdrant_client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)

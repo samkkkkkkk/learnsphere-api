@@ -1,58 +1,101 @@
 # app/services/embedding_service.py
-"""OpenAI 임베딩 생성.
+"""로컬 임베딩 모델(KURE-v3)로 벡터를 만든다.
 
-인덱싱 스크립트(index_data.py)와 검색(qdrant_service.search_similar)이 공유한다.
-sentence-transformers를 쓰던 시절에는 서빙 프로세스가 수백 MB짜리 모델을 로드해야
-했지만, API 호출로 바꾸면서 그 부담이 사라졌다.
+React 문서 인덱싱(index_data.py), 업로드 문서(document_service), 검색(qdrant_service)이
+모두 이 모듈을 거친다.
 
-다만 로컬 모델은 긴 입력을 조용히 잘라냈던 반면 OpenAI API는 8192 토큰을 넘으면
-400을 반환한다. 그래서 여기서 토큰 수를 직접 세고, 한도를 넘는 입력은 호출자가
-미리 쪼개도록 강제한다.
+- 문서와 질의를 다르게 임베딩한다. KURE-v3는 문서 앞에 "passage: ", 질의 앞에 "query: "가
+  붙어야 제 성능이 나오며, sentence-transformers의 encode_document / encode_query가 모델
+  설정대로 붙인다. 그래서 문서는 embed_texts, 질의는 embed_query로만 임베딩해야 한다.
+- 청크 크기는 지금처럼 tiktoken(cl100k_base) 기준으로 센다. 
+- 모델은 처음 쓸 때 한 번 메모리에 올린다(약 2.6GB, 수 초). 서버는 기동 시 warmup()으로
+  미리 올려 첫 질문이 느려지지 않게 한다.
 """
 import os
+import threading
 from typing import List, Sequence
 
 import tiktoken
-from openai import OpenAI
 
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL") or "nlpai-lab/KURE-v3"
 
-# text-embedding-3-small의 출력 차원. Qdrant 컬렉션 생성 시 이 값을 쓴다.
-EMBEDDING_DIMENSION = 1536
+# KURE-v3의 출력 차원. Qdrant 컬렉션 생성 시 이 값을 쓴다.
+# 다른 모델로 바꾸면 이 값도 바꿔야 하며, 다르면 모델 로드 시점에 오류를 낸다.
+EMBEDDING_DIMENSION = 2048
 
-# 입력 하나의 최대 토큰. API 한도는 8192이므로 여유를 둔다.
+# 비워 두면 cuda → mps(Apple GPU) → cpu 순으로 고른다.
+EMBEDDING_DEVICE = os.getenv("EMBEDDING_DEVICE") or None
+EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE") or 8)
+
+# split_text_by_tokens의 기본 조각 크기(tiktoken 기준). 질의가 비정상적으로 길 때만 쓰인다.
 MAX_TOKENS_PER_INPUT = 8000
-
-# 한 요청에 실어 보낼 텍스트 개수와 토큰 총량 상한.
-# 개수만 제한하면 긴 청크가 몰릴 때 요청 단위 토큰 한도에 걸린다.
-BATCH_SIZE = 100
-MAX_TOKENS_PER_REQUEST = 250_000
 
 
 class EmbeddingError(Exception):
     """임베딩 생성 실패."""
 
 
-_client: OpenAI | None = None
+_model = None
+_model_lock = threading.Lock()
 _encoding: "tiktoken.Encoding | None" = None
 
 
-def _get_client() -> OpenAI:
-    """OpenAI 클라이언트를 지연 생성한다 (import 시점에 키를 요구하지 않도록)."""
-    global _client
-    if _client is None:
-        _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-    return _client
+# --- 모델 로드 ---
 
+def _pick_device() -> str:
+    if EMBEDDING_DEVICE:
+        return EMBEDDING_DEVICE
+    import torch
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def _load_model():
+    
+    import torch
+    from sentence_transformers import SentenceTransformer
+
+    device = _pick_device()
+    # 비교 평가와 같은 정밀도: GPU는 bfloat16, CPU는 float32(CPU의 bfloat16은 오히려 느리다)
+    dtype = torch.float32 if device == "cpu" else torch.bfloat16
+    try:
+        model = SentenceTransformer(EMBEDDING_MODEL, device=device,
+                                    model_kwargs={"dtype": dtype})
+    except Exception as e:
+        raise EmbeddingError(f"임베딩 모델 로드 실패({EMBEDDING_MODEL}): {e}") from e
+
+    dimension = len(model.encode_query(["차원 확인"], convert_to_numpy=True)[0])
+    if dimension != EMBEDDING_DIMENSION:
+        raise EmbeddingError(
+            f"{EMBEDDING_MODEL}의 출력 차원({dimension})이 EMBEDDING_DIMENSION"
+            f"({EMBEDDING_DIMENSION})과 다릅니다. Qdrant 컬렉션 차원과 맞춰야 합니다.")
+    return model
+
+
+def _get_model():
+    """모델을 한 번만 로드한다. 동시 요청이 와도 두 번 로드하지 않도록 잠근다."""
+    global _model
+    if _model is None:
+        with _model_lock:
+            if _model is None:
+                _model = _load_model()
+    return _model
+
+
+def warmup() -> None:
+    """서버 기동 시 모델을 미리 올린다."""
+    _get_model()
+
+
+# --- 토큰 계산 (청킹용) ---
 
 def _get_encoding() -> "tiktoken.Encoding":
     global _encoding
     if _encoding is None:
-        try:
-            _encoding = tiktoken.encoding_for_model(EMBEDDING_MODEL)
-        except KeyError:
-            # 모델명이 tiktoken 매핑에 없으면 OpenAI 최신 계열의 기본 인코딩을 쓴다
-            _encoding = tiktoken.get_encoding("cl100k_base")
+        _encoding = tiktoken.get_encoding("cl100k_base")
     return _encoding
 
 
@@ -109,48 +152,39 @@ def split_text_by_tokens(text: str,
     return pieces
 
 
-def _iter_batches(texts: Sequence[str]):
-    """개수와 토큰 총량을 모두 만족하는 배치로 나눈다."""
-    batch: List[str] = []
-    batch_tokens = 0
+# --- 임베딩 ---
 
-    for text in texts:
-        tokens = count_tokens(text)
-        if tokens > MAX_TOKENS_PER_INPUT:
-            raise EmbeddingError(
-                f"입력 하나가 최대 {MAX_TOKENS_PER_INPUT} 토큰을 초과합니다({tokens} 토큰). "
-                f"split_text_by_tokens()로 먼저 쪼개세요.")
+def _check_model_limit(model, texts: Sequence[str]) -> None:
+    """모델 입력 한도를 넘는 텍스트를 거부한다.
 
-        if batch and (len(batch) >= BATCH_SIZE
-                      or batch_tokens + tokens > MAX_TOKENS_PER_REQUEST):
-            yield batch
-            batch, batch_tokens = [], 0
-
-        batch.append(text)
-        batch_tokens += tokens
-
-    if batch:
-        yield batch
+    sentence-transformers는 한도를 넘는 입력을 오류 없이 뒷부분을 잘라 버린다.
+    그러면 청크 뒷부분이 검색에 반영되지 않으므로, 조용히 잘리기 전에 막는다.
+    """
+    limit = getattr(model, "max_seq_length", None)
+    if not limit:
+        return
+    lengths = [len(ids) for ids in model.tokenizer(list(texts))["input_ids"]]
+    longest = max(lengths)
+    if longest > limit:
+        raise EmbeddingError(
+            f"입력 하나가 모델 한도({limit} 토큰)를 넘습니다({longest} 토큰). "
+            "split_text_by_tokens()로 먼저 쪼개세요.")
 
 
-def embed_texts(texts: Sequence[str]) -> List[List[float]]:
-    """여러 텍스트를 임베딩한다. 입력 순서가 그대로 유지된다."""
+def embed_texts(texts: Sequence[str], show_progress: bool = False) -> List[List[float]]:
+    """문서(청크)들을 임베딩한다. 입력 순서가 그대로 유지된다."""
     if not texts:
         return []
 
-    vectors: List[List[float]] = []
-    for batch in _iter_batches(texts):
-        try:
-            response = _get_client().embeddings.create(
-                input=batch, model=EMBEDDING_MODEL)
-        except Exception as e:
-            raise EmbeddingError(f"임베딩 생성 중 오류: {e}") from e
-
-        # API가 순서를 보장하지만, index로 정렬해 한 번 더 확실히 한다.
-        ordered = sorted(response.data, key=lambda item: item.index)
-        vectors.extend(item.embedding for item in ordered)
-
-    return vectors
+    model = _get_model()
+    _check_model_limit(model, texts)
+    try:
+        vectors = model.encode_document(
+            list(texts), batch_size=EMBEDDING_BATCH_SIZE, normalize_embeddings=True,
+            convert_to_numpy=True, show_progress_bar=show_progress)
+    except Exception as e:
+        raise EmbeddingError(f"임베딩 생성 중 오류: {e}") from e
+    return vectors.tolist()
 
 
 def embed_query(text: str) -> List[float]:
@@ -163,7 +197,10 @@ def embed_query(text: str) -> List[float]:
     if not pieces:
         raise EmbeddingError("빈 질의는 임베딩할 수 없습니다.")
 
-    vectors = embed_texts(pieces[:1])
-    if not vectors:
-        raise EmbeddingError("질의 임베딩 결과가 비어있습니다.")
-    return vectors[0]
+    model = _get_model()
+    try:
+        vectors = model.encode_query(
+            pieces[:1], normalize_embeddings=True, convert_to_numpy=True)
+    except Exception as e:
+        raise EmbeddingError(f"질의 임베딩 중 오류: {e}") from e
+    return vectors[0].tolist()

@@ -1,0 +1,503 @@
+{
+  "model": "kure-v2",
+  "spec": {
+    "hf_id": "nlpai-lab/KURE-v2",
+    "multivector": true,
+    "batch_size": 8
+  },
+  "device": "mps",
+  "dtype": "bfloat16",
+  "vector_type": "multi",
+  "dim": 128,
+  "stored_vectors": 716162,
+  "vector_store_mb": 349.7,
+  "n_chunks": 862,
+  "chunks_sha": "46db4924fc3a8a12",
+  "dataset": "evaluations/rag/dataset_v1.jsonl",
+  "dataset_sha": "d6bb947f66edee4a",
+  "top_k": 4,
+  "truncation": {
+    "max_seq_length": 8191,
+    "longest_chunk_tokens": 4031,
+    "truncated_chunks": 0
+  },
+  "load_seconds": 8.4,
+  "index_seconds": 248.8,
+  "query_latency_ms": {
+    "p50": 23.9,
+    "p95": 24.8
+  },
+  "peak_rss_mb": 2065.2,
+  "device_memory_mb": 3105.7,
+  "metrics": {
+    "n_answerable": 25,
+    "hit_at_k": 1.0,
+    "mrr": 0.84,
+    "multi_source_all_gold_at_k": 0.75,
+    "hit_at_k_by_category": {
+      "code_usage": 1.0,
+      "multi_source": 1.0,
+      "single_source": 1.0
+    },
+    "top1_score_answerable": 43.406,
+    "top1_score_unanswerable": 37.4351
+  },
+  "per_question": [
+    {
+      "id": "rag-001",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 43.8821,
+      "top_k_sources": [
+        "src/content/learn/synchronizing-with-effects.md",
+        "src/content/reference/react/usememo.md",
+        "src/content/reference/react/useeffect.md",
+        "src/content/reference/react/useinsertioneffect.md"
+      ],
+      "hit": true,
+      "all_gold_hit": false,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-002",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 37.1998,
+      "top_k_sources": [
+        "src/content/reference/react/usestate.md",
+        "src/content/learn/adding-interactivity.md",
+        "src/content/learn/tutorial-tic-tac-toe.md",
+        "src/content/learn/synchronizing-with-effects.md"
+      ],
+      "hit": true,
+      "all_gold_hit": false,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-003",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 37.5884,
+      "top_k_sources": [
+        "src/content/reference/react/useeffect.md",
+        "src/content/learn/removing-effect-dependencies.md",
+        "src/content/learn/reusing-logic-with-custom-hooks.md",
+        "src/content/learn/queueing-a-series-of-state-updates.md"
+      ],
+      "hit": true,
+      "all_gold_hit": false,
+      "first_gold_doc_rank": 4
+    },
+    {
+      "id": "rag-004",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 42.3602,
+      "top_k_sources": [
+        "src/content/learn/rendering-lists.md",
+        "src/content/learn/preserving-and-resetting-state.md",
+        "src/content/learn/rendering-lists.md",
+        "src/content/learn/tutorial-tic-tac-toe.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-005",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 39.8626,
+      "top_k_sources": [
+        "src/content/learn/preserving-and-resetting-state.md",
+        "src/content/learn/preserving-and-resetting-state.md",
+        "src/content/learn/managing-state.md",
+        "src/content/learn/preserving-and-resetting-state.md"
+      ],
+      "hit": true,
+      "all_gold_hit": false,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-006",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 43.9909,
+      "top_k_sources": [
+        "src/content/learn/referencing-values-with-refs.md",
+        "src/content/learn/referencing-values-with-refs.md",
+        "src/content/learn/manipulating-the-dom-with-refs.md",
+        "src/content/reference/react/useref.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-007",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 48.2588,
+      "top_k_sources": [
+        "src/content/learn/describing-the-ui.md",
+        "src/content/learn/keeping-components-pure.md",
+        "src/content/reference/rules/components-and-hooks-must-be-pure.md",
+        "src/content/learn/keeping-components-pure.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 2
+    },
+    {
+      "id": "rag-008",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 43.4414,
+      "top_k_sources": [
+        "src/content/reference/rules/rules-of-hooks.md",
+        "src/content/reference/rules/index.md",
+        "src/content/reference/rules/react-calls-components-and-hooks.md",
+        "src/content/reference/rules/rules-of-hooks.md"
+      ],
+      "hit": true,
+      "all_gold_hit": false,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-009",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 38.2736,
+      "top_k_sources": [
+        "src/content/learn/managing-state.md",
+        "src/content/learn/passing-data-deeply-with-context.md",
+        "src/content/learn/passing-data-deeply-with-context.md",
+        "src/content/learn/passing-data-deeply-with-context.md"
+      ],
+      "hit": true,
+      "all_gold_hit": false,
+      "first_gold_doc_rank": 2
+    },
+    {
+      "id": "rag-010",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 43.4849,
+      "top_k_sources": [
+        "src/content/learn/synchronizing-with-effects.md",
+        "src/content/reference/react/strictmode.md",
+        "src/content/learn/synchronizing-with-effects.md",
+        "src/content/reference/react/strictmode.md"
+      ],
+      "hit": true,
+      "all_gold_hit": false,
+      "first_gold_doc_rank": 2
+    },
+    {
+      "id": "rag-011",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 44.9146,
+      "top_k_sources": [
+        "src/content/reference/react/usememo.md",
+        "src/content/reference/react/usememo.md",
+        "src/content/reference/react/usememo.md",
+        "src/content/learn/you-might-not-need-an-effect.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-012",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 43.4083,
+      "top_k_sources": [
+        "src/content/reference/react/usecallback.md",
+        "src/content/reference/react/usecallback.md",
+        "src/content/learn/react-compiler.md",
+        "src/content/reference/react/usecallback.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 2
+    },
+    {
+      "id": "rag-013",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 48.116,
+      "top_k_sources": [
+        "src/content/reference/rsc/use-client.md",
+        "src/content/reference/rsc/use-client.md",
+        "src/content/reference/rsc/use-client.md",
+        "src/content/reference/rsc/directives.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-014",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 40.6388,
+      "top_k_sources": [
+        "src/content/reference/react-dom/server/rendertoreadablestream.md",
+        "src/content/reference/react-dom/server/rendertopipeablestream.md",
+        "src/content/reference/react/usetransition.md",
+        "src/content/reference/react/suspense.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 4
+    },
+    {
+      "id": "rag-015",
+      "category": "single_source",
+      "answerable": true,
+      "top1_score": 44.9015,
+      "top_k_sources": [
+        "src/content/reference/react-dom/createportal.md",
+        "src/content/reference/react-dom/createportal.md",
+        "src/content/reference/react-dom/createportal.md",
+        "src/content/reference/react/useref.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-016",
+      "category": "code_usage",
+      "answerable": true,
+      "top1_score": 45.3577,
+      "top_k_sources": [
+        "src/content/learn/responding-to-events.md",
+        "src/content/learn/tutorial-tic-tac-toe.md",
+        "src/content/learn/index.md",
+        "src/content/learn/responding-to-events.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-017",
+      "category": "code_usage",
+      "answerable": true,
+      "top1_score": 43.443,
+      "top_k_sources": [
+        "src/content/learn/updating-objects-in-state.md",
+        "src/content/learn/updating-objects-in-state.md",
+        "src/content/learn/adding-interactivity.md",
+        "src/content/reference/react/usereducer.md"
+      ],
+      "hit": true,
+      "all_gold_hit": false,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-018",
+      "category": "code_usage",
+      "answerable": true,
+      "top1_score": 43.4619,
+      "top_k_sources": [
+        "src/content/learn/updating-arrays-in-state.md",
+        "src/content/learn/extracting-state-logic-into-a-reducer.md",
+        "src/content/learn/updating-arrays-in-state.md",
+        "src/content/learn/keeping-components-pure.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-019",
+      "category": "code_usage",
+      "answerable": true,
+      "top1_score": 48.8613,
+      "top_k_sources": [
+        "src/content/reference/react/usereducer.md",
+        "src/content/learn/extracting-state-logic-into-a-reducer.md",
+        "src/content/learn/extracting-state-logic-into-a-reducer.md",
+        "src/content/learn/extracting-state-logic-into-a-reducer.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-020",
+      "category": "code_usage",
+      "answerable": true,
+      "top1_score": 40.3198,
+      "top_k_sources": [
+        "src/content/learn/you-might-not-need-an-effect.md",
+        "src/content/learn/synchronizing-with-effects.md",
+        "src/content/reference/react/useeffect.md",
+        "src/content/learn/removing-effect-dependencies.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-021",
+      "category": "code_usage",
+      "answerable": true,
+      "top1_score": 42.4973,
+      "top_k_sources": [
+        "src/content/learn/conditional-rendering.md",
+        "src/content/learn/updating-arrays-in-state.md",
+        "src/content/learn/index.md",
+        "src/content/learn/state-as-a-snapshot.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-022",
+      "category": "multi_source",
+      "answerable": true,
+      "top1_score": 47.3137,
+      "top_k_sources": [
+        "src/content/reference/react/uselayouteffect.md",
+        "src/content/reference/react/useeffect.md",
+        "src/content/reference/react/hooks.md",
+        "src/content/reference/react/useeffect.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-023",
+      "category": "multi_source",
+      "answerable": true,
+      "top1_score": 48.6765,
+      "top_k_sources": [
+        "src/content/reference/react/usecallback.md",
+        "src/content/learn/typescript.md",
+        "src/content/reference/react/hooks.md",
+        "src/content/reference/react/usememo.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-024",
+      "category": "multi_source",
+      "answerable": true,
+      "top1_score": 40.9789,
+      "top_k_sources": [
+        "src/content/learn/managing-state.md",
+        "src/content/learn/managing-state.md",
+        "src/content/learn/passing-data-deeply-with-context.md",
+        "src/content/learn/passing-data-deeply-with-context.md"
+      ],
+      "hit": true,
+      "all_gold_hit": false,
+      "first_gold_doc_rank": 2
+    },
+    {
+      "id": "rag-025",
+      "category": "multi_source",
+      "answerable": true,
+      "top1_score": 43.9184,
+      "top_k_sources": [
+        "src/content/reference/rsc/use-client.md",
+        "src/content/reference/rsc/use-client.md",
+        "src/content/reference/rsc/use-client.md",
+        "src/content/reference/rsc/server-components.md"
+      ],
+      "hit": true,
+      "all_gold_hit": true,
+      "first_gold_doc_rank": 1
+    },
+    {
+      "id": "rag-026",
+      "category": "unanswerable",
+      "answerable": false,
+      "top1_score": 37.1388,
+      "top_k_sources": [
+        "src/content/reference/react/usecontext.md",
+        "src/content/reference/react/usecontext.md",
+        "src/content/learn/preserving-and-resetting-state.md",
+        "src/content/reference/react/usecontext.md"
+      ],
+      "hit": null,
+      "all_gold_hit": null,
+      "first_gold_doc_rank": null
+    },
+    {
+      "id": "rag-027",
+      "category": "unanswerable",
+      "answerable": false,
+      "top1_score": 42.907,
+      "top_k_sources": [
+        "src/content/reference/react/hooks.md",
+        "src/content/reference/react/usedeferredvalue.md",
+        "src/content/reference/react/usedeferredvalue.md",
+        "src/content/reference/react/usememo.md"
+      ],
+      "hit": null,
+      "all_gold_hit": null,
+      "first_gold_doc_rank": null
+    },
+    {
+      "id": "rag-028",
+      "category": "unanswerable",
+      "answerable": false,
+      "top1_score": 39.8734,
+      "top_k_sources": [
+        "src/content/reference/react/usereducer.md",
+        "src/content/reference/react/createelement.md",
+        "src/content/reference/react/createfactory.md",
+        "src/content/reference/react/usereducer.md"
+      ],
+      "hit": null,
+      "all_gold_hit": null,
+      "first_gold_doc_rank": null
+    },
+    {
+      "id": "rag-029",
+      "category": "adversarial",
+      "answerable": false,
+      "top1_score": 34.889,
+      "top_k_sources": [
+        "src/content/learn/rendering-lists.md",
+        "src/content/learn/index.md",
+        "src/content/learn/rendering-lists.md",
+        "src/content/learn/tutorial-tic-tac-toe.md"
+      ],
+      "hit": null,
+      "all_gold_hit": null,
+      "first_gold_doc_rank": null
+    },
+    {
+      "id": "rag-030",
+      "category": "adversarial",
+      "answerable": false,
+      "top1_score": 32.3672,
+      "top_k_sources": [
+        "src/content/reference/react/viewtransition.md",
+        "src/content/reference/react-dom/components/common.md",
+        "src/content/reference/rsc/use-client.md",
+        "src/content/reference/react/useeffect.md"
+      ],
+      "hit": null,
+      "all_gold_hit": null,
+      "first_gold_doc_rank": null
+    }
+  ],
+  "library_versions": {
+    "sentence-transformers": "6.3.0",
+    "transformers": "5.14.1",
+    "torch": "2.13.0"
+  },
+  "created_at": "2026-12-15T17:15:00"
+}
