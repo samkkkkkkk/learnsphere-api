@@ -68,7 +68,8 @@ def test_tutor_returns_deduplicated_sources(spy):
     _, sources = tutor_agent.run_tutor("key prop은 왜 필요해?")
 
     # 같은 문서에서 두 조각이 나와도 제목은 한 번만
-    assert sources == ["리스트와 key", "State"]
+    assert sources == [{"title": "리스트와 key", "source": "/learn/rendering-lists"},
+                       {"title": "State", "source": "/learn/state"}]
 
 
 def test_tutor_answers_when_no_search_hit(monkeypatch):
@@ -216,7 +217,10 @@ def test_astream_yields_tokens_then_sources(monkeypatch):
         {"type": "token", "content": "key는 "},
         {"type": "token", "content": "식별자입니다."},
         # 같은 문서의 두 조각은 제목 하나로 합쳐진다
-        {"type": "sources", "sources": ["리스트와 key", "State"]},
+        {"type": "sources", "sources": [
+            {"title": "리스트와 key", "source": "/learn/rendering-lists"},
+            {"title": "State", "source": "/learn/state"},
+        ]},
     ]
 
 

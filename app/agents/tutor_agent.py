@@ -151,13 +151,18 @@ def _get_graph():
     return _graph
 
 
-def _extract_sources(retrieved: Optional[Sequence[Dict]]) -> List[str]:
-    """검색 결과에서 중복 없는 문서 제목 목록을 뽑는다."""
-    sources: List[str] = []
+def _extract_sources(retrieved: Optional[Sequence[Dict]]) -> List[Dict]:
+    """검색 결과에서 문서마다 출처 하나({'title', 'source'})를 뽑는다.
+
+    원문 경로(source)는 API 레이어가 출처를 레슨에 연결할 때 쓴다.
+    """
+    sources: List[Dict] = []
+    seen_titles = set()
     for doc in retrieved or []:
         title = doc.get("title")
-        if title and title not in sources:
-            sources.append(title)
+        if title and title not in seen_titles:
+            seen_titles.add(title)
+            sources.append({"title": title, "source": doc.get("source", "")})
     return sources
 
 
@@ -171,8 +176,8 @@ def _graph_input(question: str, history: Sequence[ChatTurn],
 
 
 def run_tutor(question: str, history: Sequence[ChatTurn] = (),
-              lesson_context: Optional[str] = None) -> Tuple[str, List[str]]:
-    """질문에 대한 답변과 근거 문서 제목 목록을 반환한다."""
+              lesson_context: Optional[str] = None) -> Tuple[str, List[Dict]]:
+    """질문에 대한 답변과 근거 문서 출처({'title', 'source'}) 목록을 반환한다."""
     result = _get_graph().invoke(_graph_input(question, history, lesson_context))
 
     return result["answer"], _extract_sources(result.get("retrieved"))
