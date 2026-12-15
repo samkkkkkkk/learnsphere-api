@@ -1,7 +1,7 @@
 # backend/app/models/models.py
 from sqlalchemy import (
-    Boolean, Column, DateTime, ForeignKey, Index, Integer, JSON, String, Text,
-    UniqueConstraint, text,
+    Boolean, Column, Date, DateTime, ForeignKey, Index, Integer, JSON, String,
+    Text, UniqueConstraint, text,
 )
 from sqlalchemy.orm import relationship
 from ..core.database import Base # database.py에서 Base를 가져옴
@@ -51,6 +51,99 @@ class ChatMessage(Base):
     created_at = Column(DateTime, default=datetime.now)
 
     session = relationship("ChatSession", back_populates="messages")
+
+
+class LearningGoal(Base):
+    """학습자가 세운 학습 목표.
+
+    진도율은 저장하지 않는다 — 완료 일정/레슨 비율로 조회 시 계산한다.
+    linked_level이 있으면 해당 레벨 레슨 완료가 진도에 합산된다.
+    """
+    __tablename__ = 'learning_goals'
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False, index=True)
+    title = Column(String(255), nullable=False)
+    category = Column(String(20), nullable=False)  # programming/design/language/business/other
+    description = Column(Text, nullable=True)
+    deadline = Column(Date, nullable=False)
+    daily_study_time = Column(Integer, nullable=False)  # 분 단위
+    linked_level = Column(String(20), nullable=True)    # 초급/중급/고급
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+    schedules = relationship(
+        "LearningSchedule", back_populates="goal",
+        cascade="all, delete-orphan", order_by="LearningSchedule.id")
+
+
+class LearningSchedule(Base):
+    """목표에 묶인 학습 일정 하나.
+
+    user_id를 중복 보관해 goal join 없이 소유권을 검사한다.
+    completed_at은 streak(연속 학습일) 계산의 근거다.
+    """
+    __tablename__ = 'learning_schedules'
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False, index=True)
+    goal_id = Column(Integer, ForeignKey('learning_goals.id'),
+                     nullable=False, index=True)
+    date = Column(Date, nullable=False)
+    time = Column(String(5), nullable=False)  # "HH:MM"
+    content = Column(String(255), nullable=False)
+    duration_minutes = Column(Integer, nullable=False)
+    completed = Column(Boolean, nullable=False, default=False)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.now)
+
+    goal = relationship("LearningGoal", back_populates="schedules")
+    __table_args__ = (
+        # 주간/월간 범위 조회용 복합 인덱스
+        Index('ix_learning_schedules_user_date', 'user_id', 'date'),
+    )
+
+
+class LessonProgress(Base):
+    """학습자별 레슨 퀴즈 진도. (user, lesson)당 1행 — upsert로 갱신한다.
+
+    done/correct/total은 자가 채점 결과 요약이고, completed가 목표 진도율
+    (linked_level 합산)의 근거다. '다시 풀기'로 완료가 풀리면 completed_at도
+    비운다.
+    """
+    __tablename__ = 'lesson_progress'
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False, index=True)
+    lesson_id = Column(Integer, ForeignKey('lessons.id'), nullable=False, index=True)
+    done = Column(Integer, nullable=False, default=0)
+    correct = Column(Integer, nullable=False, default=0)
+    total = Column(Integer, nullable=False, default=0)
+    completed = Column(Boolean, nullable=False, default=False)
+    completed_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+    __table_args__ = (
+        UniqueConstraint('user_id', 'lesson_id',
+                         name='uq_lesson_progress_user_lesson'),
+    )
+
+
+class UploadedDocument(Base):
+    """관리자가 업로드한 RAG 문서. 벡터는 Qdrant 전용 컬렉션(uploaded-docs)에 있다.
+
+    filename unique가 중복 업로드 409의 근거다 — 교체는 삭제 후 재업로드.
+    Qdrant point id가 (id, chunk_idx) 기반 결정적 uuid5라 별도 uuid 컬럼은 없다.
+    """
+    __tablename__ = 'uploaded_documents'
+    id = Column(Integer, primary_key=True, index=True)
+    filename = Column(String(255), unique=True, nullable=False)
+    file_type = Column(String(10), nullable=False)   # 'pdf' | 'md' | 'txt'
+    file_size = Column(Integer, nullable=False)      # bytes
+    # 'pending' | 'processing' | 'completed' | 'failed'
+    status = Column(String(20), nullable=False, default='pending')
+    chunk_count = Column(Integer, nullable=True)     # completed 시 기록
+    error = Column(Text, nullable=True)              # failed 시 기록
+    created_at = Column(DateTime, default=datetime.now)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
 
 
 class Subject(Base):
