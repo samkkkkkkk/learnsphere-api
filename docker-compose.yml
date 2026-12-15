@@ -1,17 +1,18 @@
-# LearnSphere API — PostgreSQL 개발용 Docker Compose
+# LearnSphere API — PostgreSQL + Qdrant 개발용 Docker Compose
 #
 # 사용법:
-#   docker compose up -d        # PostgreSQL 컨테이너 시작 (백그라운드)
-#   docker compose ps           # 상태 확인
-#   docker compose logs -f db   # 로그 확인
-#   docker compose down         # 중지 (데이터는 볼륨에 유지)
-#   docker compose down -v      # 중지 + 데이터 볼륨까지 삭제
+#   docker compose up -d --wait     # PostgreSQL·Qdrant 시작 (healthy까지 대기)
+#   docker compose ps               # 상태 확인
+#   docker compose logs -f qdrant   # 로그 확인 (db / qdrant)
+#   docker compose down             # 중지 (데이터는 볼륨에 유지)
+#   docker compose down -v          # 중지 + 데이터 볼륨까지 삭제 (Qdrant 벡터 포함!)
 #
-# 접속 정보는 아래 값이 .env의 DATABASE_URL과 일치해야 합니다:
+# 접속 정보는 아래 값이 .env와 일치해야 합니다:
 #   DATABASE_URL=postgresql://user:password@localhost:5432/learnsphere_db
+#   QDRANT_URL=http://localhost:6333
 #
-# 값을 바꾸려면 .env에 POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB / POSTGRES_PORT를
-# 지정하세요 (docker compose가 같은 폴더의 .env를 자동으로 읽습니다).
+# 값을 바꾸려면 .env에 POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB / POSTGRES_PORT /
+# QDRANT_PORT를 지정하세요 (docker compose가 같은 폴더의 .env를 자동으로 읽습니다).
 
 services:
   db:
@@ -35,6 +36,34 @@ services:
       retries: 5
       start_period: 10s
 
+  qdrant:
+    # 서버 버전은 qdrant-client(uv.lock)와 같은 마이너로 맞춘다.
+    # 클라이언트를 올리면 이 태그도 함께 올리세요.
+    image: qdrant/qdrant:v1.18.3
+    container_name: learnsphere-qdrant
+    restart: unless-stopped
+    ports:
+      # REST API만 노출한다(앱은 gRPC를 쓰지 않음). 로컬 개발용이라 인증이 없으므로
+      # 127.0.0.1에만 바인딩해 같은 네트워크의 다른 기기에서는 접근할 수 없게 한다.
+      # 대시보드: http://localhost:6333/dashboard
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
+    # 서버에 배포해 외부에서 접근해야 한다면 인증을 켜세요:
+    #   environment:
+    #     QDRANT__SERVICE__API_KEY: <.env의 QDRANT_API_KEY와 같은 값>
+    # 주의: 이 값을 빈 문자열로 두면 인증이 꺼지는 게 아니라 "빈 키"로 켜져서
+    # 키 없는 요청이 모두 401이 된다. 인증이 필요 없으면 항목 자체를 빼야 한다.
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      # 이미지에 curl/wget이 없어 bash의 /dev/tcp로 /readyz 응답을 확인한다
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
 volumes:
   postgres_data:
     name: learnsphere_postgres_data
+  qdrant_data:
+    name: learnsphere_qdrant_data
