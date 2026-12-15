@@ -9,22 +9,37 @@ POSTGRES_PASSWORD=password
 POSTGRES_DB=learnsphere_db
 POSTGRES_PORT=5432
 
-# Qdrant (Vector DB)
+# Qdrant (Vector DB) — docker-compose.yml의 qdrant 서비스(셀프호스팅)
 QDRANT_URL=http://localhost:6333
-QDRANT_API_KEY=your-qdrant-api-key
+# 로컬 compose의 Qdrant는 인증이 없으므로 비워두세요.
+# 인증을 켠 Qdrant(서버 배포, Qdrant Cloud)에 붙을 때만 키를 넣습니다.
+QDRANT_API_KEY=
+# Qdrant REST 포트 (docker-compose.yml이 참조, 미지정 시 6333). 바꾸면 QDRANT_URL도 맞춰주세요.
+QDRANT_PORT=6333
 # 인덱싱 스크립트와 파이프라인이 공유하는 컬렉션 이름
-# OpenAI 임베딩으로 재인덱싱한 신규 컬렉션을 가리킨다.
-# (구 컬렉션 react-docs-complete는 sentence-transformers 384차원이라 호환되지 않음)
-QDRANT_COLLECTION=react-docs-openai
+# KURE-v3 임베딩(2048차원) 컬렉션. 이전 컬렉션 react-docs-openai(1536차원),
+# react-docs-complete(384차원)는 차원이 달라 호환되지 않는다.
+QDRANT_COLLECTION=react-docs-kure-v3
 # 관리자가 업로드한 문서(pdf/md/txt)가 저장되는 전용 컬렉션 (React 문서와 분리)
-QDRANT_DOCS_COLLECTION=uploaded-docs
+QDRANT_DOCS_COLLECTION=uploaded-docs-kure-v3
 
-# OpenAI
-OPENAI_API_KEY=your-openai-api-key
-# 튜터 챗이 사용하는 모델 (기본값: gpt-4o-mini)
-CHAT_MODEL=gpt-4o-mini
-# 인덱싱/검색이 공유하는 임베딩 모델 (기본값: text-embedding-3-small, 1536차원)
-EMBEDDING_MODEL=text-embedding-3-small
+# 임베딩 (로컬 모델, 선택 근거는 EMBEDDING_MODEL_COMPARISON.md)
+# 인덱싱/검색/업로드가 공유한다. 바꾸면 app/services/embedding_service.py의
+# EMBEDDING_DIMENSION과 Qdrant 컬렉션도 함께 바꾸고 재인덱싱해야 한다.
+EMBEDDING_MODEL=nlpai-lab/KURE-v3
+# 비워 두면 cuda → mps(Apple GPU) → cpu 순으로 자동 선택
+EMBEDDING_DEVICE=
+EMBEDDING_BATCH_SIZE=8
+# 서버 기동 시 모델(약 2.6GB)을 미리 올린다. false면 첫 질문 때 로드한다.
+EMBEDDING_PRELOAD=true
+
+# LLM (Groq가 호스팅하는 gpt-oss-120b, OpenAI 호환 API)
+# 튜터 챗·학습 피드백·레슨 생성이 공유한다.
+LLM_API_KEY=your-groq-api-key
+LLM_BASE_URL=https://api.groq.com/openai/v1
+CHAT_MODEL=openai/gpt-oss-120b
+# 답하기 전 추론 강도: low | medium | high (높을수록 정확하지만 첫 응답이 느려짐)
+LLM_REASONING_EFFORT=medium
 
 # Admin API 인증 키 (관리자 엔드포인트/웹훅 호출 시 X-Admin-API-Key 헤더로 전달)
 ADMIN_API_KEY=your-admin-api-key
