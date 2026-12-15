@@ -2,7 +2,7 @@
 
 React 학습 플랫폼 **LearnSphere**의 백엔드 API 서버입니다.
 
-Qdrant(벡터 DB)에 인덱싱된 React 공식 문서를 컨텍스트로 활용해 OpenAI LLM(`gpt-4o-mini`)으로 한국어 학습 콘텐츠(레슨)를 자동 생성하고, 생성된 레슨을 **PostgreSQL(세대/버전 모델)**로 관리·제공하며, 같은 문서를 근거로 **RAG 튜터 챗**을 제공합니다. 여기에 **학습 관리**(목표·일정·진도·AI 피드백)와 **관리자 문서 업로드 인덱싱** 기능을 더해 학습 루프 전반을 지원합니다.
+Qdrant(벡터 DB)에 인덱싱된 React 공식 문서를 컨텍스트로 활용해 LLM(Groq의 `gpt-oss-120b`)으로 한국어 학습 콘텐츠(레슨)를 자동 생성하고, 생성된 레슨을 **PostgreSQL(세대/버전 모델)**로 관리·제공하며, 같은 문서를 근거로 **RAG 튜터 챗**을 제공합니다. 여기에 **학습 관리**(목표·일정·진도·AI 피드백)와 **관리자 문서 업로드 인덱싱** 기능을 더해 학습 루프 전반을 지원합니다.
 
 ## 주요 기능
 
@@ -12,7 +12,7 @@ Qdrant(벡터 DB)에 인덱싱된 React 공식 문서를 컨텍스트로 활용�
 - **AI 튜터 챗 (RAG)**: LangGraph 튜터가 질문을 임베딩해 Qdrant에서 근거 문서를 검색하고 답변 생성. 멀티턴 대화는 DB에 영속화되며, 답변은 SSE로 토큰 단위 스트리밍
 - **학습자 인증**: 가입·로그인(bcrypt + JWT HS256). 튜터 챗·학습 관리는 로그인 사용자 전용이며 리소스 소유권을 검사
 - **학습 관리**: 학습 목표·일정 CRUD, 진도율 집계 대시보드, 레슨 진도 기록, 로컬 데이터 이관, LLM 기반 AI 학습 피드백 (모두 학습자 소유권 검사)
-- **문서 업로드 인덱싱**: 관리자가 문서(pdf/md/txt)를 업로드하면 백그라운드에서 청킹·임베딩 후 별도 Qdrant 컬렉션(`uploaded-docs`)에 색인 (React 문서 컬렉션과 분리, 결정적 `uuid5` ID로 재업로드 시 멱등)
+- **문서 업로드 인덱싱**: 관리자가 문서(pdf/md/txt)를 업로드하면 백그라운드에서 청킹·임베딩 후 별도 Qdrant 컬렉션(`uploaded-docs-kure-v3`)에 색인 (React 문서 컬렉션과 분리, 결정적 `uuid5` ID로 재업로드 시 멱등)
 - **웹훅**: 원본 데이터 변경 이벤트 수신 시 콘텐츠 재생성 파이프라인 트리거
 
 ## 기술 스택
@@ -22,8 +22,8 @@ Qdrant(벡터 DB)에 인덱싱된 React 공식 문서를 컨텍스트로 활용�
 | 웹 프레임워크 | FastAPI + Uvicorn |
 | 관계형 DB | PostgreSQL (SQLAlchemy 2.0, alembic) |
 | 벡터 DB | Qdrant |
-| LLM | OpenAI API (`gpt-4o-mini`) |
-| 임베딩 | OpenAI API (`text-embedding-3-small`, 1536차원) |
+| LLM | `openai/gpt-oss-120b` (Groq 호스팅, OpenAI 호환 API) |
+| 임베딩 | 로컬 모델 `nlpai-lab/KURE-v3` (sentence-transformers, 2048차원) — 선택 근거: [EMBEDDING_MODEL_COMPARISON.md](EMBEDDING_MODEL_COMPARISON.md) |
 | 에이전트 | LangGraph + LangChain Core (RAG 튜터 · AI 피드백) |
 | 문서 처리 | pypdf (pdf/md/txt 추출·청킹) |
 | 인증 | PyJWT (HS256) + bcrypt |
@@ -39,17 +39,17 @@ uv sync
 
 # 2. 환경 변수 설정 (ENV_EXAMPLE.txt 참고하여 .env 생성)
 #    DATABASE_URL, QDRANT_URL, QDRANT_API_KEY, QDRANT_COLLECTION, QDRANT_DOCS_COLLECTION,
-#    OPENAI_API_KEY, CHAT_MODEL, EMBEDDING_MODEL, ADMIN_API_KEY, JWT_SECRET_KEY
+#    LLM_API_KEY(Groq), CHAT_MODEL, EMBEDDING_MODEL, ADMIN_API_KEY, JWT_SECRET_KEY
 
-# 3. PostgreSQL 실행 (Docker)
-docker compose up -d              # postgres:16 컨테이너 시작 (healthy까지 대기)
+# 3. PostgreSQL·Qdrant 실행 (Docker)
+docker compose up -d --wait       # postgres:16 + qdrant 컨테이너 시작 (healthy까지 대기)
 
 # 4. DB 스키마 마이그레이션 (alembic)
 uv run alembic upgrade head       # 신규 DB: 전체 테이블 생성
 # (create_all 시절부터 쓰던 기존 DB는 최초 1회 `uv run alembic stamp 0001` 후 upgrade)
 
 # 5. (최초 1회) 데이터 준비
-uv run python index_data.py       # React 문서 → OpenAI 임베딩 → Qdrant 인덱싱
+uv run python index_data.py       # React 문서 → KURE-v3 임베딩 → Qdrant 인덱싱 (Apple GPU 기준 약 12분)
 uv run python -m app.scripts.seed # 메타데이터 → PostgreSQL 시딩
 
 # 6. 서버 실행 (포트 8000)
@@ -60,9 +60,17 @@ uv run uvicorn app.main:app --reload
 
 테스트는 `uv run pytest`로 실행합니다 (외부 API 없이 인메모리 SQLite로 동작하며, 느린 테스트는 `-m "not slow"`로 제외).
 
-> PostgreSQL은 `docker-compose.yml`로 실행합니다. 접속 정보(`user`/`password`/`learnsphere_db`/포트 5432)는 `.env`의 `POSTGRES_*`로 오버라이드할 수 있으며 `DATABASE_URL`과 일치해야 합니다. 
+> PostgreSQL과 Qdrant는 `docker-compose.yml`로 실행합니다. PostgreSQL 접속 정보(`user`/`password`/`learnsphere_db`/포트 5432)는 `.env`의 `POSTGRES_*`로 오버라이드할 수 있으며 `DATABASE_URL`과 일치해야 합니다.
 >
-> **임베딩 컬렉션 주의**: OpenAI 임베딩(1536차원)으로 전환하면서 컬렉션을 `react-docs-openai`로 새로 만들었습니다. 구 컬렉션 `react-docs-complete`(sentence-transformers 384차원)는 호환되지 않으므로 `.env`의 `QDRANT_COLLECTION`을 반드시 지정하세요.
+> **Qdrant(셀프호스팅)**: `127.0.0.1:6333`에 인증 없이 뜨므로 `.env`의 `QDRANT_URL=http://localhost:6333`, `QDRANT_API_KEY`는 비워둡니다. 벡터는 `learnsphere_qdrant_data` 볼륨에 저장되며 `docker compose down -v`를 하면 함께 지워집니다(다시 `index_data.py` 필요, 업로드 문서는 원본을 보관하지 않으므로 재업로드 필요). 대시보드: http://localhost:6333/dashboard
+>
+> **임베딩 (로컬 KURE-v3)**: 첫 실행 때 Hugging Face에서 모델(약 2.1GB)을 내려받고, 서버는 기동 시 모델을 메모리(약 2.6GB)에 미리 올립니다(`EMBEDDING_PRELOAD`). 청크 토큰 수를 세는 tiktoken도 첫 실행 때 인코딩 파일을 한 번 내려받습니다.
+>
+> **임베딩 컬렉션 주의**: KURE-v3(2048차원)로 전환하면서 컬렉션을 `react-docs-kure-v3`, `uploaded-docs-kure-v3`로 새로 만들었습니다. 이전 컬렉션 `react-docs-openai`(OpenAI 1536차원), `react-docs-complete`(384차원)는 차원이 달라 호환되지 않으므로 `.env`의 `QDRANT_COLLECTION`·`QDRANT_DOCS_COLLECTION`을 새 이름으로 맞추세요.
+>
+> **LLM (Groq)**: 튜터·피드백·레슨 생성은 Groq의 `openai/gpt-oss-120b`를 호출합니다. `.env`의 `LLM_API_KEY`에 Groq API 키를 넣으세요. 질문과 검색된 문서가 Groq로 전송됩니다.
+>
+> **Groq 요청 한도 주의 (2026-12-15 확인, on_demand 티어)**: 분당 8,000토큰이며 입력 토큰 기준으로 셉니다. 튜터 질문 1건이 검색 문서 4개를 포함해 약 5,000~8,000토큰이라 **분당 1건 남짓**만 처리됩니다. 한도를 넘으면 SDK가 기다렸다 재시도해 응답이 10초 이상 늦어집니다. 레슨 생성은 토픽 문서 전체를 컨텍스트로 보내므로, 컨텍스트가 약 6,500토큰을 넘는 토픽(48개 중 27개)은 **413으로 거부**됩니다. 한도는 Groq 콘솔(Settings → Limits)에서 확인하세요.
 
 ## 주요 엔드포인트
 
@@ -132,7 +140,7 @@ learnsphere-api/
 │   ├── crud/             # DB 조회 로직 (레슨 세대/버전, 유저, 대화, 학습, 문서, 콘텐츠)
 │   ├── models/           # SQLAlchemy ORM 모델
 │   ├── schemas/          # Pydantic 스키마 (lesson, auth, chat, learning)
-│   ├── services/         # 콘텐츠 생성·문서 인덱싱 파이프라인 (Qdrant, OpenAI, 임베딩)
+│   ├── services/         # 콘텐츠 생성·문서 인덱싱 파이프라인 (Qdrant, LLM, 임베딩)
 │   └── scripts/          # 시딩·이관·enrichment 스크립트
 ├── alembic/              # DB 스키마 마이그레이션
 ├── tests/                # pytest 테스트

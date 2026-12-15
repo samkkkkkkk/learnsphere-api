@@ -6,17 +6,18 @@ retrieve → generate 2노드 선형 그래프. 검색된 React 문서를 근거
 대화 이력은 checkpointer 없이 호출자가 주입한다. Phase 9에서 DB가 이력의
 주인이 되므로, 그래프가 별도 저장소를 갖지 않는 편이 단순하다.
 """
-import os
 from typing import AsyncIterator, Dict, List, Optional, Sequence, Tuple, TypedDict
 
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 
+from ..core import llm
 from ..schemas.chat import ChatTurn
 from ..services import qdrant_service
 
-CHAT_MODEL = os.getenv("CHAT_MODEL", "gpt-4o-mini")
+# 답변 + 추론 토큰 상한. gpt-oss는 추론 토큰도 이 한도에 포함된다.
+MAX_COMPLETION_TOKENS = 4096
 
 # LLM에 실어 보낼 이전 대화 최대 개수. 토큰 비용과 응답 지연을 억제한다.
 MAX_HISTORY_TURNS = 10
@@ -44,14 +45,14 @@ class TutorState(TypedDict, total=False):
     answer: str
 
 
-_llm: ChatOpenAI | None = None
+_llm: BaseChatModel | None = None
 
 
-def _get_llm() -> ChatOpenAI:
+def _get_llm() -> BaseChatModel:
     """LLM 클라이언트를 지연 생성한다 (import 시점에 키를 요구하지 않도록)."""
     global _llm
     if _llm is None:
-        _llm = ChatOpenAI(model=CHAT_MODEL)
+        _llm = llm.create_chat_model(max_tokens=MAX_COMPLETION_TOKENS)
     return _llm
 
 
@@ -101,13 +102,13 @@ def retrieve(state: TutorState) -> TutorState:
 def generate(state: TutorState) -> TutorState:
     """참고 문서를 근거로 답변을 생성한다."""
     try:
-        response = _get_llm().invoke(build_messages(state))
+        response = llm.invoke_chat(_get_llm(), build_messages(state))
     except Exception as e:
         raise TutorError(f"LLM 호출 중 오류: {e}") from e
 
     content = response.content
     if not content:
-        raise TutorError("LLM 응답이 비어있습니다.")
+        raise TutorError(f"LLM 응답이 비어있습니다 ({llm.describe_response(response)}).")
     return {"answer": content}
 
 

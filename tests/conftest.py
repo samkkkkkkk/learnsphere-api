@@ -11,6 +11,8 @@ os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ.setdefault("ADMIN_API_KEY", "test-admin-key")
 # HS256은 32바이트 이상을 권장한다 (미만이면 PyJWT가 경고)
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-for-pytest-0123456789")
+# 서버 기동 시 임베딩 모델(약 2.6GB) 선로드를 끈다. 테스트는 임베딩을 가짜로 대체한다.
+os.environ.setdefault("EMBEDDING_PRELOAD", "false")
 
 from contextlib import contextmanager
 

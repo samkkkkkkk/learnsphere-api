@@ -1,19 +1,25 @@
 # backend/app/services/openai_service.py
 
-import os
 import json
-import re
-from openai import OpenAI
 from pydantic import ValidationError
 from typing import Dict
 
+from ..core import llm
 from ..schemas.schemas import LessonContentSchema
 
-# --- 설정 ---
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+# 긴 JSON 레슨(핵심 개념 3~5문단, 코드 예시 2~3개, 퀴즈 3~5개) + 추론 토큰 상한.
+# 모자라면 JSON이 중간에 잘려 파싱에 실패한다.
+MAX_COMPLETION_TOKENS = 16384
 
-# --- OpenAI 클라이언트 초기화 ---
-client = OpenAI(api_key=OPENAI_API_KEY)
+_client = None
+
+
+def _get_client():
+    """클라이언트를 지연 생성한다 (import 시점에 키를 요구하지 않도록)."""
+    global _client
+    if _client is None:
+        _client = llm.create_client()
+    return _client
 
 
 class LessonGenerationError(Exception):
@@ -40,7 +46,7 @@ def normalize_lesson(data: Dict, level: str, topic: str) -> Dict:
 
 def generate_lesson_with_llm(level: str, topic: str, context: str) -> Dict:
     """
-    검색된 컨텍스트와 사용자의 질문을 바탕으로 OpenAI API를 호출하여 학습 자료를 생성합니다.
+    검색된 컨텍스트와 사용자의 질문을 바탕으로s 학습 자료를 생성합니다.
     """
     system_prompt = """
     You are a professional instructor who teaches React. Your role is to create learning materials based on the reference documents provided. 
@@ -84,20 +90,25 @@ def generate_lesson_with_llm(level: str, topic: str, context: str) -> Dict:
     """
     
     try:
-        print(f"  > [OpenAI] '{topic}' 주제 프롬프트 전송 시작...")
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
+        print(f"  > [LLM] '{topic}' 주제 프롬프트 전송 시작... (모델: {llm.chat_model_name()})")
+        response = _get_client().chat.completions.create(
+            model=llm.chat_model_name(),
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
             ],
-            response_format={"type": "json_object"}
+            response_format={"type": "json_object"},
+            **llm.request_options(MAX_COMPLETION_TOKENS),
         )
-        print(f"  > [OpenAI] '{topic}' 주제 응답 수신 완료.")
-        content = response.choices[0].message.content
+        print(f"  > [LLM] '{topic}' 주제 응답 수신 완료.")
+        choice = response.choices[0]
+        content = choice.message.content
 
+        if choice.finish_reason == "length":
+            raise ValueError(
+                f"응답이 토큰 한도({MAX_COMPLETION_TOKENS})에 걸려 잘렸습니다.")
         if not content:
-            raise ValueError("OpenAI 응답 내용이 비어있습니다.")
+            raise ValueError("LLM 응답 내용이 비어있습니다.")
 
         lesson_data = json.loads(content)
         normalized = normalize_lesson(lesson_data, level, topic)
