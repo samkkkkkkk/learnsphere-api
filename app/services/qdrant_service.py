@@ -38,8 +38,46 @@ def _level_filter(level: str) -> Optional[qmodels.Filter]:
     )
 
 
+# 문서당 상한이 있을 때 처음에 받아 올 조각 수의 배수 (top_k=4면 32개)
+CAP_OVERFETCH = 8
+
+
+def _query_points(vector: List[float], top_k: int,
+                  query_filter: Optional[qmodels.Filter],
+                  max_per_source: Optional[int]) -> list:
+    """점수순 상위 조각을 top_k개 고른다. max_per_source가 있으면 문서당 그 개수까지만 담는다.
+
+    상한 적용은 넉넉히 받아 직접 거르고, 모자라면 더 받는다. Qdrant의 그룹 검색
+    (query_points_groups)도 결과는 같지만 이 컬렉션에서 p50 77ms로, 일반 검색(7ms)보다
+    훨씬 느렸다.
+    """
+    limit = top_k if max_per_source is None else top_k * CAP_OVERFETCH
+    while True:
+        ranked = qdrant_client.query_points(
+            collection_name=COLLECTION_NAME,
+            query=vector,
+            limit=limit,
+            query_filter=query_filter,
+            with_payload=True,
+        ).points
+        if max_per_source is None:
+            return ranked
+
+        picked, per_source = [], {}
+        for point in ranked:
+            source = (point.payload or {}).get("source")
+            per_source[source] = per_source.get(source, 0) + 1
+            if per_source[source] <= max_per_source:
+                picked.append(point)
+        # 다 찼거나, 컬렉션을 끝까지 봤으면(요청보다 적게 옴) 멈춘다
+        if len(picked) >= top_k or len(ranked) < limit:
+            return picked[:top_k]
+        limit *= 4
+
+
 def search_similar(query: str, top_k: int = 5,
-                   level: Optional[str] = None) -> List[Dict]:
+                   level: Optional[str] = None,
+                   max_per_source: Optional[int] = None) -> List[Dict]:
     """질문과 의미가 가까운 문서 조각을 top_k개 반환합니다.
 
     파이프라인이 쓰는 get_contexts_by_level이 레벨 전량을 훑는 것과 달리,
@@ -49,6 +87,8 @@ def search_similar(query: str, top_k: int = 5,
         query: 사용자 질문.
         top_k: 가져올 문서 조각 수.
         level: 지정하면 해당 레벨의 문서로만 한정합니다.
+        max_per_source: 지정하면 같은 문서(source)의 조각을 이 개수까지만 담습니다.
+            긴 문서 하나가 top_k를 독점해 다른 근거 문서가 밀려나는 것을 막습니다.
 
     Returns:
         [{'text', 'title', 'source', 'sub_category', 'score'}] — 점수 내림차순.
@@ -63,20 +103,14 @@ def search_similar(query: str, top_k: int = 5,
 
     try:
         vector = embedding_service.embed_query(query)
-        response = qdrant_client.query_points(
-            collection_name=COLLECTION_NAME,
-            query=vector,
-            limit=top_k,
-            query_filter=query_filter,
-            with_payload=True,
-        )
+        points = _query_points(vector, top_k, query_filter, max_per_source)
     except Exception as e:
         # 검색이 실패해도 챗 자체는 답변할 수 있어야 하므로 빈 결과로 축약한다.
         print(f"  > [Qdrant] 유사도 검색 실패: {e}")
         return []
 
     results = []
-    for point in response.points:
+    for point in points:
         payload = point.payload or {}
         results.append({
             "text": payload.get("text", ""),

@@ -32,9 +32,10 @@ def spy(monkeypatch):
     """검색/LLM 호출 순서와 인자를 기록한다."""
     record = {"order": [], "messages": None, "search_args": None}
 
-    def _fake_search(query, top_k=5, level=None):
+    def _fake_search(query, top_k=5, level=None, max_per_source=None):
         record["order"].append("retrieve")
-        record["search_args"] = {"query": query, "top_k": top_k, "level": level}
+        record["search_args"] = {"query": query, "top_k": top_k, "level": level,
+                                 "max_per_source": max_per_source}
         return SAMPLE_DOCS
 
     class _FakeLLM:
@@ -54,6 +55,14 @@ def test_tutor_calls_retrieve_before_generate(spy):
     tutor_agent.run_tutor("key prop은 왜 필요해?")
 
     assert spy["order"] == ["retrieve", "generate"]
+
+
+def test_tutor_limits_chunks_per_source(spy):
+    """긴 문서 하나가 검색 결과를 독점하지 않도록 문서당 상한을 넘긴다."""
+    tutor_agent.run_tutor("useMemo와 useCallback 차이는?")
+
+    assert spy["search_args"]["top_k"] == tutor_agent.TOP_K
+    assert spy["search_args"]["max_per_source"] == tutor_agent.MAX_CHUNKS_PER_SOURCE
 
 
 def test_tutor_injects_retrieved_docs_into_prompt(spy):

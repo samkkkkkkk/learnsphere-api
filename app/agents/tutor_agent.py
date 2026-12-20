@@ -26,6 +26,11 @@ MAX_HISTORY_TURNS = 10
 # 질문 하나당 가져올 문서 조각 수.
 TOP_K = 4
 
+# 같은 문서에서 가져올 조각 수 상한. 긴 문서 하나가 TOP_K를 독점하면 "A와 B의 차이"처럼
+# 문서 두 개가 필요한 질문에서 한쪽 근거가 빠진다.
+# 측정: app/scripts/evaluate_retrieval_diversity.py
+MAX_CHUNKS_PER_SOURCE = 2
+
 SYSTEM_PROMPT = (
     "당신은 React를 가르치는 한국어 튜터입니다.\n"
     "아래 '참고 문서'를 근거로 학습자의 질문에 정확하고 이해하기 쉽게 답하세요.\n"
@@ -113,7 +118,8 @@ def build_messages(state: TutorState) -> List[BaseMessage]:
 
 def retrieve(state: TutorState) -> TutorState:
     """질문과 가까운 문서 조각을 검색한다."""
-    docs = qdrant_service.search_similar(state["question"], top_k=TOP_K)
+    docs = qdrant_service.search_similar(
+        state["question"], top_k=TOP_K, max_per_source=MAX_CHUNKS_PER_SOURCE)
     return {"retrieved": docs}
 
 
