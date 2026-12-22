@@ -197,7 +197,7 @@ class _FakeChunk:
 def fake_graph_events(events):
     """astream_events가 주어진 이벤트를 순서대로 내는 가짜 그래프."""
     class _FakeGraph:
-        async def astream_events(self, _input, version=None):
+        async def astream_events(self, _input, config=None, version=None):
             for event in events:
                 yield event
 
@@ -245,7 +245,7 @@ def test_astream_yields_empty_sources_without_search_hit(monkeypatch):
 
 def test_astream_wraps_llm_error(monkeypatch):
     class _BoomGraph:
-        async def astream_events(self, _input, version=None):
+        async def astream_events(self, _input, config=None, version=None):
             yield {"event": "on_chat_model_stream", "data": {"chunk": _FakeChunk("시")}}
             raise RuntimeError("rate limit")
 

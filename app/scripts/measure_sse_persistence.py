@@ -237,6 +237,7 @@ def summarize(rows: List[dict]) -> dict:
 async def run_mode(mode: str, port: int, args) -> List[dict]:
     env = {**os.environ, "DATABASE_URL": args.database_url, "SSE_EVAL_MODE": mode,
            "EMBEDDING_PRELOAD": "false", "LLM_API_KEY": "unused",
+           "LANGFUSE_TRACING_ENABLED": "false",  # 가짜 LLM의 기록을 보내지 않는다
            "JWT_SECRET_KEY": "sse-eval-only-secret-0123456789abcdef"}
     server = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.scripts.measure_sse_persistence:create_app",

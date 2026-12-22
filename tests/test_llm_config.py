@@ -51,6 +51,7 @@ def test_chat_model_is_configured_for_groq(groq_env):
     assert model.max_tokens == 4096
     assert model.reasoning_effort == "medium"
     assert model.extra_body == {"include_reasoning": False}
+    assert model.stream_usage is False  # 켜면 Groq 스트리밍 토큰이 2배로 기록된다
 
 
 def test_sdk_client_uses_groq_base_url(groq_env):

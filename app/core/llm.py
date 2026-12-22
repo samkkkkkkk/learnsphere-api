@@ -1,19 +1,6 @@
-# app/core/llm.py
-"""LLM 접속 설정. 튜터(tutor_agent)·피드백(feedback_agent)·레슨 생성(openai_service)이 공유한다.
 
-Groq가 호스팅하는 gpt-oss-120b를 OpenAI 호환 API로 호출한다. 클라이언트는 OpenAI SDK와
-LangChain ChatOpenAI를 그대로 쓰고, base_url과 키만 Groq 것으로 바꾼다.
-
-환경 변수
-- LLM_API_KEY          Groq API 키 (필수)
-- LLM_BASE_URL         기본값 https://api.groq.com/openai/v1
-- CHAT_MODEL           기본값 openai/gpt-oss-120b
-- LLM_REASONING_EFFORT low | medium | high (기본 medium)
-
-값은 호출 시점에 읽는다. .env 로드(app.core.database의 load_dotenv)보다 먼저 import돼도
-설정이 빠지지 않게 하기 위해서다.
-"""
 import os
+from functools import lru_cache
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_CHAT_MODEL = "openai/gpt-oss-120b"
@@ -77,7 +64,20 @@ def create_chat_model(max_tokens: int):
         max_tokens=options["max_completion_tokens"],  # ChatOpenAI가 max_completion_tokens로 보낸다
         reasoning_effort=options["reasoning_effort"],
         extra_body=options["extra_body"],
+        stream_usage=False,
     )
+
+
+@lru_cache(maxsize=1)
+def _encoding():
+    import tiktoken
+
+    return tiktoken.get_encoding("o200k_base")
+
+
+def count_tokens(text: str) -> int:
+    """LLM에 보낼 토큰 수를 추정한다. 청킹용 embedding_service.count_tokens와 인코딩이 다르다."""
+    return len(_encoding().encode(text, disallowed_special=()))
 
 
 def _has_text(response) -> bool:

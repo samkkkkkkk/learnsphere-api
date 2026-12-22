@@ -41,7 +41,7 @@ def fake_tutor(monkeypatch):
     """run_tutor()를 가로채 호출 인자를 기록하는 fixture."""
     calls = []
 
-    def _fake_run_tutor(question, history=(), lesson_context=None):
+    def _fake_run_tutor(question, history=(), lesson_context=None, trace=None):
         calls.append({
             "question": question,
             "history": list(history),
@@ -180,7 +180,7 @@ def test_send_message_rejects_empty(client, auth_headers, session_id, fake_tutor
 
 def test_send_message_returns_502_when_agent_fails(client, monkeypatch, auth_headers,
                                                    session_id):
-    def _boom(question, history=(), lesson_context=None):
+    def _boom(question, history=(), lesson_context=None, trace=None):
         raise tutor_agent.TutorError("openai 연결 실패: 상세 내부 정보")
 
     monkeypatch.setattr(tutor_agent, "run_tutor", _boom)
@@ -224,7 +224,7 @@ def fake_stream(monkeypatch):
     """astream_tutor()를 가짜 async generator로 대체하고 호출 인자를 기록한다."""
     calls = []
 
-    async def _fake_astream(question, history=(), lesson_context=None):
+    async def _fake_astream(question, history=(), lesson_context=None, trace=None):
         calls.append({
             "question": question,
             "history": list(history),
@@ -344,7 +344,7 @@ def test_stream_loads_history_and_lesson_context(client, db_session, auth_header
 def test_stream_sends_error_event_when_agent_fails(client, monkeypatch, auth_headers,
                                                    session_id):
     """실패해도 연결은 정상 종료되고, 내부 오류 상세는 새지 않는다."""
-    async def _boom(question, history=(), lesson_context=None):
+    async def _boom(question, history=(), lesson_context=None, trace=None):
         raise tutor_agent.TutorError("openai 연결 실패: 상세 내부 정보")
         yield  # pragma: no cover — async generator로 만들기 위한 장식
 
@@ -408,7 +408,7 @@ def test_stream_done_event_links_source_to_lesson(client, db_session, auth_heade
                                                   session_id, monkeypatch):
     lesson = seed_lesson(db_session)
 
-    async def _fake_astream(question, history=(), lesson_context=None):
+    async def _fake_astream(question, history=(), lesson_context=None, trace=None):
         yield {"type": "token", "content": "답변"}
         yield {"type": "sources", "sources": [LESSON_SOURCE]}
 
