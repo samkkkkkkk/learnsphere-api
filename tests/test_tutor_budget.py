@@ -44,9 +44,21 @@ def budget_on(monkeypatch):
     monkeypatch.setenv("TUTOR_CONTEXT_BUDGET", "on")
 
 
-def test_budget_is_off_by_default(tutor, monkeypatch):
-    """채택 전에는 A와 똑같이 동작해야 한다 (A 측정이 남아 있음)."""
+def test_budget_is_on_by_default(tutor, monkeypatch):
+    """A·B 비교에서 채택해 기본으로 켠다. 점수가 낮은 문서는 빠진다."""
     monkeypatch.delenv("TUTOR_CONTEXT_BUDGET", raising=False)
+    tutor["docs"] = [doc("low", 0.05)]
+
+    _, sources = tutor_agent.run_tutor("질문")
+
+    assert tutor["top_k"] == tutor_agent.BUDGET_DEFAULTS["TUTOR_BUDGET_CANDIDATES"]
+    assert sources == []
+
+
+@pytest.mark.parametrize("value", ["off", "OFF", "false", "0"])
+def test_budget_can_be_turned_off(tutor, monkeypatch, value):
+    """끄면 예전 방식(A)과 똑같이 동작한다. A를 다시 잴 때 쓴다."""
+    monkeypatch.setenv("TUTOR_CONTEXT_BUDGET", value)
     tutor["docs"] = [doc("low", 0.05)]
 
     _, sources = tutor_agent.run_tutor("질문")
@@ -159,3 +171,19 @@ def test_timeout_has_its_own_kind():
 
     assert tutor_agent.error_kind(APITimeoutError("Request timed out.")) == "timeout"
     assert tutor_agent.error_kind(TimeoutError()) == "timeout"
+
+
+def test_answers_with_score_filter_when_tokens_cannot_be_counted(tutor, monkeypatch):
+    """토큰을 세지 못해도 답변은 한다. 점수가 낮은 문서는 빼고, 예산을 끈 때의 개수까지만 보낸다."""
+    def _boom(_text):
+        raise OSError("인코딩 파일을 내려받지 못함")
+
+    monkeypatch.delenv("TUTOR_CONTEXT_BUDGET", raising=False)
+    monkeypatch.setattr(llm, "count_tokens", _boom)
+    tutor["docs"] = [doc(f"d{i}", 0.9 - i * 0.1) for i in range(5)] + [doc("noise", 0.05)]
+
+    answer, sources = tutor_agent.run_tutor("질문")
+
+    assert answer == "답변"
+    assert [s["title"] for s in sources] == ["d0", "d1", "d2", "d3"][:tutor_agent.TOP_K]
+    assert "noise" not in tutor["messages"][0].content

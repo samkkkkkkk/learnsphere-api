@@ -21,7 +21,8 @@ MAX_HISTORY_TURNS = 10
 TOP_K = 4
 
 # --- 토큰 예산 (B, docs/TUTOR_CONTEXT_REVIEW.md 4.1~4.3) ---
-# 측정이 끝나 채택하기 전까지는 기본으로 꺼 둔다. TUTOR_CONTEXT_BUDGET=on으로 켠다.
+# A·B 비교에서 채택해 기본으로 켠다(2026-12-23, docs/TUTOR_CONTEXT_REVIEW.md 11장).
+# TUTOR_CONTEXT_BUDGET=off면 예산 없이 예전 방식(A)으로 동작한다.
 # 숫자는 평가셋으로 정한 출발값이며 환경 변수로 바꿀 수 있다.
 BUDGET_DEFAULTS = {
     "TUTOR_BUDGET_CANDIDATES": 6,       # 예산 안에서 고를 후보 조각 수
@@ -34,7 +35,7 @@ TRUNCATED_MARK = "\n…(이하 생략)"
 
 
 def budget_enabled() -> bool:
-    return os.getenv("TUTOR_CONTEXT_BUDGET", "off").lower() == "on"
+    return os.getenv("TUTOR_CONTEXT_BUDGET", "on").strip().lower() not in ("off", "false", "0")
 
 
 def budget_setting(name: str) -> float:
@@ -217,22 +218,44 @@ def budget(state: TutorState) -> TutorState:
 
     마지막으로 전체 크기를 확인해, 넘으면 점수가 낮은 문서부터 뺀다.
     문서를 모두 빼도 넘으면(레슨이나 질문이 아주 긴 경우) 그대로 보낸다.
+    토큰을 세지 못하면 답변을 막지 않고 점수 기준만 적용한다 (budget_without_tokens).
     """
     if not budget_enabled():
         return {}
     candidates = list(state.get("retrieved") or [])
-    docs = select_documents(candidates, budget_setting("TUTOR_MIN_DOC_SCORE"),
-                            int(budget_setting("TUTOR_DOC_TOKEN_BUDGET")))
-    history = list(state.get("history") or [])
-    kept_history = select_history(history, int(budget_setting("TUTOR_HISTORY_TOKEN_BUDGET")))
+    try:
+        docs = select_documents(candidates, budget_setting("TUTOR_MIN_DOC_SCORE"),
+                                int(budget_setting("TUTOR_DOC_TOKEN_BUDGET")))
+        history = list(state.get("history") or [])
+        kept_history = select_history(history, int(budget_setting("TUTOR_HISTORY_TOKEN_BUDGET")))
 
-    limit = int(budget_setting("TUTOR_MAX_INPUT_TOKENS"))
-    while docs and estimate_tokens({**state, "retrieved": docs, "history": kept_history})["total"] > limit:
-        docs = docs[:-1]  # 점수 순으로 담았으므로 마지막이 가장 낮다
+        limit = int(budget_setting("TUTOR_MAX_INPUT_TOKENS"))
+        while docs and estimate_tokens({**state, "retrieved": docs, "history": kept_history})["total"] > limit:
+            docs = docs[:-1]  # 점수 순으로 담았으므로 마지막이 가장 낮다
+    except Exception as e:
+        print(f"  > [Tutor] 토큰 예산을 적용하지 못해 점수 기준만 적용: {e}")
+        return budget_without_tokens(candidates)
 
     return {"retrieved": docs, "history": kept_history,
             "excluded_documents": len(candidates) - len(docs),
             "trimmed_history": len(history[-MAX_HISTORY_TURNS:]) - len(kept_history)}
+
+
+def budget_without_tokens(candidates: Sequence[Dict]) -> TutorState:
+    """토큰을 세지 못할 때(인코딩 파일을 불러오지 못한 경우 등)의 대체 동작.
+
+    점수가 낮은 문서는 빼고, 예산을 끈 때와 같은 개수(TOP_K)까지만 보낸다.
+    후보를 더 가져오므로(TUTOR_BUDGET_CANDIDATES) 그대로 보내면 예산을 끈 때보다 요청이 커진다.
+    이전 대화는 예산을 끈 때와 같다(최근 MAX_HISTORY_TURNS개).
+    """
+    min_score = BUDGET_DEFAULTS["TUTOR_MIN_DOC_SCORE"]
+    try:
+        min_score = budget_setting("TUTOR_MIN_DOC_SCORE")
+    except ValueError:
+        pass
+    docs = sorted((d for d in candidates if d.get("score", 0) >= min_score),
+                  key=lambda d: d.get("score", 0), reverse=True)[:TOP_K]
+    return {"retrieved": docs, "excluded_documents": len(candidates) - len(docs)}
 
 
 def estimate_tokens(state: TutorState) -> Dict[str, int]:

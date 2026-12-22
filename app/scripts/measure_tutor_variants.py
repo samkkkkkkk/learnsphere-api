@@ -3,6 +3,7 @@
 
     # 후속 질문 30문항을 문항마다 3번 실행한다 (LLM API를 실제로 호출한다)
     #   방식은 코드와 설정이 정한다. --variant는 결과에 붙일 이름표다.
+    #   토큰 예산(B)은 기본으로 켜져 있다. A를 다시 재려면 TUTOR_CONTEXT_BUDGET=off를 붙인다.
     uv run python -m app.scripts.measure_tutor_variants run --variant A --gold-reviewed
     # 기존 30문항의 정답 문서 포함률 (검색만, LLM 호출 없음). B 채택 조건에 쓴다.
     uv run python -m app.scripts.measure_tutor_variants retrieval --variant A

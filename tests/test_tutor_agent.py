@@ -58,10 +58,13 @@ def test_tutor_calls_retrieve_before_generate(spy):
 
 
 def test_tutor_limits_chunks_per_source(spy):
-    """긴 문서 하나가 검색 결과를 독점하지 않도록 문서당 상한을 넘긴다."""
+    """긴 문서 하나가 검색 결과를 독점하지 않도록 문서당 상한을 넘긴다.
+
+    토큰 예산이 기본으로 켜져 있어 후보를 더 가져온다. 끈 경우는 test_tutor_budget.py에서 본다.
+    """
     tutor_agent.run_tutor("useMemo와 useCallback 차이는?")
 
-    assert spy["search_args"]["top_k"] == tutor_agent.TOP_K
+    assert spy["search_args"]["top_k"] == tutor_agent.BUDGET_DEFAULTS["TUTOR_BUDGET_CANDIDATES"]
     assert spy["search_args"]["max_per_source"] == tutor_agent.MAX_CHUNKS_PER_SOURCE
 
 
