@@ -226,3 +226,10 @@ def test_async_cumulative_usage_is_recorded_once():
 
     _, usage = _total_usage(asyncio.run(collect()))
     assert (usage["input_tokens"], usage["output_tokens"]) == (11, 39)
+
+
+def test_chat_model_has_request_timeout(groq_env, monkeypatch):
+    """SDK 기본값(10분) 대신 짧은 시간 제한을 둔다. 멈춘 요청에 학습자가 오래 묶이지 않게 한다."""
+    assert llm.create_chat_model(max_tokens=100).request_timeout == llm.DEFAULT_TIMEOUT_SECONDS
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "30")
+    assert llm.create_chat_model(max_tokens=100).request_timeout == 30

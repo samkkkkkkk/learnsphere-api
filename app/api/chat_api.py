@@ -24,6 +24,16 @@ router = APIRouter(prefix="/chat", tags=["Chat"])
 
 # 답변 생성이 실패했을 때 클라이언트에 보여줄 문구 (내부 오류 상세는 로그로만 남긴다)
 GENERATION_ERROR_MESSAGE = "답변을 생성하지 못했습니다. 잠시 후 다시 시도해주세요."
+# 원인에 맞는 안내 (docs/TUTOR_CONTEXT_REVIEW.md 4.5). 요청이 너무 크면 기다려도 해결되지 않는다.
+ERROR_MESSAGES = {
+    "too_large": "질문과 이전 대화가 길어 한 번에 처리할 수 없습니다. 새 대화를 시작하거나 질문을 짧게 줄여 주세요.",
+    "rate_limited": "지금 요청이 많아 답변을 만들지 못했습니다. 1분쯤 뒤에 다시 시도해주세요.",
+    "timeout": "답변이 너무 늦어져 중단했습니다. 다시 시도해주세요.",
+}
+
+
+def error_message(error: Exception) -> str:
+    return ERROR_MESSAGES.get(getattr(error, "kind", None), GENERATION_ERROR_MESSAGE)
 
 
 def build_lesson_context(lesson: dict) -> str:
@@ -125,8 +135,7 @@ def send_message(session_id: int, request: MessageRequest,
     except tutor_agent.TutorError as e:
         # 원인 예외 메시지는 서버 로그로만 남기고, 클라이언트에는 일반 문구를 준다.
         print(f"  > [Chat] 답변 생성 실패: {e}")
-        raise HTTPException(
-            status_code=502, detail=GENERATION_ERROR_MESSAGE) from e
+        raise HTTPException(status_code=502, detail=error_message(e)) from e
 
     sources = crud_lessons.resolve_source_lessons(db, sources)
     crud_chat.add_message(db, session, "assistant", answer, sources)
@@ -169,7 +178,7 @@ async def answer_stream(question: str, history: List[ChatTurn],
     except tutor_agent.TutorError as e:
         # 내부 오류 상세는 서버 로그로만. 클라이언트는 무한 대기 대신 error를 받는다.
         print(f"  > [Chat] 스트리밍 답변 생성 실패: {e}")
-        yield _sse({"type": "error", "detail": GENERATION_ERROR_MESSAGE})
+        yield _sse({"type": "error", "detail": error_message(e)})
     finally:
         answer = "".join(chunks)
         if answer:

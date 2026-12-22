@@ -357,6 +357,40 @@ def test_stream_sends_error_event_when_agent_fails(client, monkeypatch, auth_hea
     assert "openai" not in events[-1]["detail"]
 
 
+@pytest.mark.parametrize("kind, expected", [
+    ("too_large", "새 대화를 시작하거나"),   # 기다려도 해결되지 않으므로 다시 시도하라고 하지 않는다
+    ("rate_limited", "1분쯤 뒤에"),
+    ("unknown", "잠시 후 다시 시도해주세요"),
+])
+def test_stream_error_message_matches_cause(client, monkeypatch, auth_headers, session_id,
+                                            kind, expected):
+    async def _boom(question, history=(), lesson_context=None, trace=None):
+        raise tutor_agent.TutorError("Error code: 413 - 상세 내부 정보", kind)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(tutor_agent, "astream_tutor", _boom)
+
+    with stream(client, auth_headers, session_id) as response:
+        events = read_events(response)
+
+    assert expected in events[-1]["detail"]
+    assert "Error code" not in events[-1]["detail"]
+    if kind == "too_large":
+        assert "잠시 후" not in events[-1]["detail"]
+
+
+def test_send_message_error_message_matches_cause(client, monkeypatch, auth_headers, session_id):
+    def _boom(question, history=(), lesson_context=None, trace=None):
+        raise tutor_agent.TutorError("413", "too_large")
+
+    monkeypatch.setattr(tutor_agent, "run_tutor", _boom)
+
+    response = send(client, auth_headers, session_id, "안녕")
+
+    assert response.status_code == 502
+    assert "새 대화를 시작하거나" in response.json()["detail"]
+
+
 @pytest.mark.parametrize("message", ["", "   "])
 def test_stream_rejects_empty_message(client, auth_headers, session_id, fake_stream,
                                       message):
