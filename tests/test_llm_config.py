@@ -51,6 +51,7 @@ def test_groq_only_option_is_not_sent_to_openai(groq_env, monkeypatch):
     model = llm.create_chat_model(max_tokens=4096)
     assert model.model_name == "gpt-6-luna"
     assert not model.extra_body
+    assert model.stream_usage is True  # OpenAI·Gemini는 요청해야 스트리밍 사용량을 보낸다
 
 
 def test_chat_model_is_configured_for_groq(groq_env):
@@ -172,3 +173,56 @@ def test_tutor_recovers_from_one_empty_response(monkeypatch):
 
     assert answer.startswith("cleanup은")
     assert model.calls == 2
+
+
+def _chunk(text, usage=None):
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    return ChatGenerationChunk(message=AIMessageChunk(content=text, usage_metadata=usage))
+
+
+def _usage(input_tokens, output_tokens):
+    return {"input_tokens": input_tokens, "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens}
+
+
+def _total_usage(chunks):
+    message = chunks[0].message
+    for chunk in chunks[1:]:
+        message = message + chunk.message  # LangChain이 최종 사용량을 만드는 방식
+    return message.content, message.usage_metadata
+
+
+def test_cumulative_usage_is_recorded_once():
+    """Gemini는 조각마다 누적 사용량을 보낸다. 더하지 않고 마지막 값만 남아야 한다."""
+    gemini = [_chunk("가", _usage(11, 3)), _chunk("나", _usage(11, 29)),
+              _chunk("다", _usage(11, 39)), _chunk("", _usage(11, 39))]
+
+    content, usage = _total_usage(list(llm.keep_last_usage(gemini)))
+
+    assert content == "가나다"
+    assert (usage["input_tokens"], usage["output_tokens"]) == (11, 39)
+
+
+def test_single_usage_chunk_is_unchanged():
+    """Groq·OpenAI처럼 사용량을 한 번만 보내면 그대로다."""
+    content, usage = _total_usage(list(llm.keep_last_usage(
+        [_chunk("답"), _chunk("변"), _chunk("", _usage(100, 20))])))
+
+    assert content == "답변"
+    assert (usage["input_tokens"], usage["output_tokens"]) == (100, 20)
+
+
+def test_async_cumulative_usage_is_recorded_once():
+    import asyncio
+
+    async def stream():
+        for chunk in (_chunk("가", _usage(11, 3)), _chunk("나", _usage(11, 39))):
+            yield chunk
+
+    async def collect():
+        return [chunk async for chunk in llm.akeep_last_usage(stream())]
+
+    _, usage = _total_usage(asyncio.run(collect()))
+    assert (usage["input_tokens"], usage["output_tokens"]) == (11, 39)

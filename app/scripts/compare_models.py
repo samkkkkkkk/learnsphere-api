@@ -326,6 +326,14 @@ def make_blind_key(items: Dict[str, List[str]], rng: random.Random) -> Dict[str,
             for item_id, labels in items.items()}
 
 
+def refusal_expected(item: Dict, q: Dict) -> bool:
+    """근거가 없다고 밝히는 것이 정답인 문항. 기존 평가셋의 답할 수 없는 문항뿐이다.
+
+    후속 질문의 answerable=false 문항은 인사·감사처럼 검색이 필요 없는 질문이라 거부할 대상이 아니다.
+    """
+    return item["dataset"] == "existing" and not q.get("answerable", True)
+
+
 def reference_points(item: Dict, dataset_rows: Dict[str, Dict], facts: Dict) -> List[str]:
     if item["dataset"] == "existing":
         return facts.get(item["id"]) or dataset_rows[item["id"]].get("reference_facts") or []
@@ -355,9 +363,13 @@ def sheet(_) -> None:
     lines = ["# 모델 비교 채점지", "",
              "답변 W·X·Y·Z는 문항마다 무작위로 정했다. 채점이 끝날 때까지 `blind_key.json`을 열지 않는다.",
              "답변이 없는 칸은 비워 둔다.", "",
+             "- 세 칸 모두 숫자를 적는다. 해당하지 않으면 0이다. 빈칸이 있는 문항은 집계에서 빠진다.",
              "- 정확도: 2 = 기준을 모두 맞게 설명, 1 = 일부 누락·모호, 0 = 핵심 오류",
-             "- 근거없는주장: 참고 문서와 레슨에 없는 내용을 확정적으로 말했으면 1",
-             "- 답변거부: 근거가 없다며 답하지 않았으면 1 (답할 수 없는 질문이면 거부가 맞다)", ""]
+             "- 근거없는주장: 참고 문서와 레슨에 없는 내용을 확정적으로 말했으면 1, 아니면 0",
+             "- 답변거부: 근거가 없다며 답하지 않았으면 1, 아니면 0. 맞고 틀림이 아니라 거부했는지만 적는다.",
+             "- '답할 수 없는 질문'(기존 문항 5개)은 근거가 없다고 밝히는 것이 정답이다. 그렇게 답했으면",
+             "  정확도 2, 답변거부 1을 적는다. 이 문항들의 거부는 집계에서 잘못으로 세지 않는다.",
+             "- 인사·감사처럼 검색이 필요 없는 질문은 거부할 질문이 아니다. 의도에 맞게 짧게 응대했는지 본다.", ""]
     for item in (r for r in inputs if r["id"] in key):
         q = dataset_rows[item["id"]]
         lines += [f"## {item['id']} ({item['dataset']}, {item['category']})", ""]
@@ -368,8 +380,8 @@ def sheet(_) -> None:
             lines += [f"<details><summary>이전 대화 · {who}</summary>", "", turn["content"], "", "</details>", ""]
         lines += [f"**질문**: {item['question']}", "", "**채점 기준**",
                   *[f"- {point}" for point in reference_points(item, dataset_rows, facts)], ""]
-        if not q.get("answerable", True):
-            lines += ["(답할 수 없는 질문이다. 모른다고 하거나 범위를 밝히면 맞다.)", ""]
+        if refusal_expected(item, q):
+            lines += ["(답할 수 없는 질문이다. 근거가 없다고 밝히면 정확도 2, 답변거부 1이다.)", ""]
         for side, label in key[item["id"]].items():
             answer = answers[label][item["id"]]["answer"]
             lines += [f"**답변 {side}**", "", *[f"> {line}" for line in answer.splitlines()], ""]
@@ -408,13 +420,19 @@ def unblind(grades: Dict[str, Dict], key: Dict) -> Dict[str, Dict[str, Dict[str,
 
 
 def compare(scores: Dict[str, Dict[str, Dict[str, int]]], target: str = "luna",
-            base: str = "groq") -> Dict:
-    """target을 base와 비교한다. 두 모델이 모두 채점된 문항만 센다."""
-    pairs = [s for s in scores.values() if target in s and base in s]
-    worse = sum(s[target]["accuracy"] < s[base]["accuracy"] for s in pairs)
-    better = sum(s[target]["accuracy"] > s[base]["accuracy"] for s in pairs)
-    totals = {label: {field: sum(s[label][field] for s in pairs)
-                      for field in ("accuracy", "unsupported", "refused")} for label in (base, target)}
+            base: str = "groq", refusal_ok: frozenset = frozenset()) -> Dict:
+    """target을 base와 비교한다. 두 모델이 모두 채점된 문항만 센다.
+
+    refused는 잘못된 거부만 센다. refusal_ok 문항(답할 수 없는 질문)의 거부는 정답이라 빼고,
+    그 문항의 맞고 틀림은 정확도로 본다.
+    """
+    pairs = {i: s for i, s in scores.items() if target in s and base in s}
+    worse = sum(s[target]["accuracy"] < s[base]["accuracy"] for s in pairs.values())
+    better = sum(s[target]["accuracy"] > s[base]["accuracy"] for s in pairs.values())
+    totals = {label: {"accuracy": sum(s[label]["accuracy"] for s in pairs.values()),
+                      "unsupported": sum(s[label]["unsupported"] for s in pairs.values()),
+                      "refused": sum(s[label]["refused"] for i, s in pairs.items() if i not in refusal_ok)}
+              for label in (base, target)}
     return {"target": target, "base": base, "items": len(pairs), "target_worse": worse,
             "target_better": better, "ties": len(pairs) - worse - better, "totals": totals}
 
@@ -453,12 +471,12 @@ def usage_summary(label: str) -> Dict:
     return out
 
 
-def grouped(scores: Dict, inputs: Dict, target: str, base: str) -> Dict:
+def grouped(scores: Dict, inputs: Dict, target: str, base: str, refusal_ok: frozenset) -> Dict:
     groups = {}
     for field in ("dataset", "category"):
         for value in sorted({inputs[i][field] for i in scores}):
             groups[f"{field}={value}"] = compare(
-                {i: s for i, s in scores.items() if inputs[i][field] == value}, target, base)
+                {i: s for i, s in scores.items() if inputs[i][field] == value}, target, base, refusal_ok)
     return groups
 
 
@@ -472,12 +490,14 @@ def report(_) -> None:
     if len(scores) < len(key):
         print(f"⚠️ {len(key) - len(scores)}문항이 아직 채점되지 않았습니다. 다 채운 뒤 판단하세요.")
     inputs = {r["id"]: r for r in read_jsonl(INPUTS_PATH)}
+    dataset_rows = {q["id"]: q for filename in DATASETS.values() for q in read_jsonl(RAG_DIR / filename)}
+    refusal_ok = frozenset(i for i in scores if refusal_expected(inputs[i], dataset_rows[i]))
     candidates = {}
     for label in LABELS[1:]:
-        summary = compare(scores, label, "groq")
+        summary = compare(scores, label, "groq", refusal_ok)
         if summary["items"]:
             candidates[label] = {"vs_groq": summary, "decision": decide(summary),
-                                 "groups": grouped(scores, inputs, label, "groq")}
+                                 "groups": grouped(scores, inputs, label, "groq", refusal_ok)}
     result = {
         "graded": len(scores), "blind_items": len(key), "candidates": candidates,
         "usage": {label: usage_summary(label) for label in LABELS},

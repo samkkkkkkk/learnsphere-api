@@ -58,15 +58,68 @@ def is_groq() -> bool:
     return "groq.com" in base_url()
 
 
+def keep_last_usage(chunks):
+    """스트리밍 조각의 사용량을 떼어 두었다가, 마지막 값 하나만 끝에 붙인다.
+
+    LangChain은 조각들의 usage_metadata를 더해 최종 사용량을 만든다. 그런데 Gemini는
+    조각마다 그때까지의 누적값을 보내서, 더하면 입력이 조각 수만큼 불어난다
+    (6,890토큰 요청이 160,713으로 기록됨). 사용량을 한 번만 보내는 Groq·OpenAI도
+    마지막 값이 곧 전체라서 결과가 같다.
+    """
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    last = None
+    for chunk in chunks:
+        if chunk.message.usage_metadata:
+            last = chunk.message.usage_metadata
+            chunk.message = chunk.message.model_copy(update={"usage_metadata": None})
+        yield chunk
+    if last:
+        yield ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=last))
+
+
+async def akeep_last_usage(chunks):
+    """keep_last_usage의 비동기판."""
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    last = None
+    async for chunk in chunks:
+        if chunk.message.usage_metadata:
+            last = chunk.message.usage_metadata
+            chunk.message = chunk.message.model_copy(update={"usage_metadata": None})
+        yield chunk
+    if last:
+        yield ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=last))
+
+
+@lru_cache(maxsize=1)
+def _chat_model_class():
+    from langchain_openai import ChatOpenAI
+
+    class UsageSafeChatOpenAI(ChatOpenAI):
+        """스트리밍 사용량을 마지막 값으로 기록하는 ChatOpenAI (keep_last_usage 참고)."""
+
+        def _stream(self, *args, **kwargs):
+            yield from keep_last_usage(super()._stream(*args, **kwargs))
+
+        async def _astream(self, *args, **kwargs):
+            async for chunk in akeep_last_usage(super()._astream(*args, **kwargs)):
+                yield chunk
+
+    return UsageSafeChatOpenAI
+
+
 def create_chat_model(max_tokens: int, max_retries: int = 2):
     """LangChain용 채팅 모델 (튜터·피드백).
 
     max_retries: 한도 초과 등에서 SDK가 다시 보내는 횟수. 하루 한도를 재는 평가 스크립트는 0으로 둔다.
+    stream_usage: Groq는 요청하지 않아도 사용량을 보내고, 켜면 한 번 더 보낸다. Gemini·OpenAI는
+      요청해야 보낸다. 그래서 Groq가 아닐 때만 켠다.
     """
-    from langchain_openai import ChatOpenAI
-
     options = request_options(max_tokens)
-    return ChatOpenAI(
+    return _chat_model_class()(
         max_retries=max_retries,
         model=chat_model_name(),
         base_url=base_url(),
@@ -74,7 +127,7 @@ def create_chat_model(max_tokens: int, max_retries: int = 2):
         max_tokens=options["max_completion_tokens"],  # ChatOpenAI가 max_completion_tokens로 보낸다
         reasoning_effort=options["reasoning_effort"],
         extra_body=options.get("extra_body"),
-        stream_usage=False,
+        stream_usage=not is_groq(),
     )
 
 

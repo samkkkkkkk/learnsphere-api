@@ -205,3 +205,21 @@ def test_ask_uses_last_cumulative_usage_instead_of_sum():
 
     assert row["answer"] == "가나다"
     assert (row["input_tokens"], row["output_tokens"]) == (11, 39)
+
+
+def test_correct_refusal_on_unanswerable_question_is_not_counted():
+    scores = {"rag-026": {"groq": {"accuracy": 2, "unsupported": 0, "refused": 1},
+                          "gemini": {"accuracy": 2, "unsupported": 0, "refused": 1}},
+              "rag-001": {"groq": {"accuracy": 2, "unsupported": 0, "refused": 0},
+                          "gemini": {"accuracy": 0, "unsupported": 0, "refused": 1}}}
+    summary = cm.compare(scores, "gemini", "groq", refusal_ok=frozenset({"rag-026"}))
+    # 답할 수 없는 질문의 거부는 정답이라 빼고, 답할 수 있는 질문의 거부만 센다
+    assert summary["totals"]["gemini"]["refused"] == 1
+    assert summary["totals"]["groq"]["refused"] == 0
+
+
+def test_refusal_is_expected_only_for_existing_unanswerable_items():
+    assert cm.refusal_expected({"dataset": "existing"}, {"answerable": False}) is True
+    # 후속 질문의 answerable=false는 인사·감사라 거부할 대상이 아니다
+    assert cm.refusal_expected({"dataset": "followup"}, {"answerable": False}) is False
+    assert cm.refusal_expected({"dataset": "existing"}, {"answerable": True}) is False
