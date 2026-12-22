@@ -2,6 +2,8 @@
 """A~D 측정 스크립트의 집계 로직. 네트워크 호출 없음."""
 import argparse
 import asyncio
+import json
+import random
 
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk
@@ -114,3 +116,92 @@ def test_run_refuses_before_gold_review():
     args = argparse.Namespace(gold_reviewed=False)
     with pytest.raises(SystemExit, match="정답 문서"):
         asyncio.run(mv.run(args))
+
+
+@pytest.mark.parametrize("budget, hit, documents", [("off", 1, 2), ("on", 0, 1)])
+def test_retrieval_counts_only_documents_sent_to_llm(monkeypatch, tmp_path, budget, hit, documents):
+    """예산이 뺀 문서가 정답 문서 포함률에 들어가면 B가 실제보다 좋게 나온다."""
+    from app.services import embedding_service, qdrant_service
+
+    dataset = tmp_path / "dataset.jsonl"
+    dataset.write_text(json.dumps({"id": "rag-001", "category": "single_source", "question": "질문",
+                                   "answerable": True, "gold_sources": ["gold.md"]}) + "\n", encoding="utf-8")
+    monkeypatch.setenv("TUTOR_CONTEXT_BUDGET", budget)
+    monkeypatch.setattr(mv, "ROOT", tmp_path)
+    monkeypatch.setattr(mv, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(mv, "EXISTING_PATH", dataset)
+    monkeypatch.setattr(embedding_service, "warmup", lambda: None)
+    monkeypatch.setattr(qdrant_service, "search_similar", lambda *a, **k: [
+        {"text": "다른 문서", "title": "other", "source": "other.md", "score": 0.5},
+        {"text": "정답 문서", "title": "gold", "source": "gold.md", "score": 0.1}])  # 기준 0.2 미만
+
+    mv.retrieval(argparse.Namespace(variant="X"))
+
+    result = json.loads((tmp_path / "retrieval_existing_X.json").read_text(encoding="utf-8"))
+    assert (result["hit"], result["rows"][0]["documents"]) == (hit, documents)
+
+
+def test_blind_key_hides_variant_and_keeps_every_answer():
+    answers = {"fu-004": ["A-1", "A-2", "A-3", "B-1", "B-2", "B-3"]}
+    key = mv.make_key(answers, random.Random(0))
+    assert list(key["fu-004"]) == ["1", "2", "3", "4", "5", "6"]
+    assert sorted(key["fu-004"].values()) == answers["fu-004"]
+
+
+def test_item_is_correct_when_two_of_three_runs_score_two():
+    def runs(*accuracy):
+        return {n: {"accuracy": a, "unsupported": 0, "refused": 0} for n, a in enumerate(accuracy, 1)}
+    assert mv.item_correct(runs(2, 2, 0)) is True
+    assert mv.item_correct(runs(2, 1, 1)) is False
+
+
+def test_grades_are_unblinded_and_counted_per_variant():
+    key = {"fu-004": {"1": "B-1", "2": "A-1", "3": "A-2", "4": "B-2", "5": "A-3", "6": "B-3"}}
+    accuracy = {"1": 2, "2": 2, "3": 1, "4": 2, "5": 1, "6": 0}  # A: 2,1,1 / B: 2,2,0
+    rows = [{"id": "fu-004", "side": s, "accuracy": str(a), "unsupported": "1" if s == "1" else "0",
+             "refused": "0"} for s, a in accuracy.items()]
+    scores = mv.unblind(rows, key)
+    items = {"fu-004": {"category": "history_dependent"}}
+    a, b = mv.grade_summary(scores, items, "A"), mv.grade_summary(scores, items, "B")
+    assert (a["correct"], a["accuracy_sum"], a["unsupported"]) == (0, 4, 0)
+    assert (b["correct"], b["accuracy_sum"], b["unsupported"]) == (1, 4, 1)
+
+
+def grade_row(side, accuracy="2", unsupported="0", refused="0", item_id="fu-004"):
+    return {"id": item_id, "side": side, "accuracy": accuracy, "unsupported": unsupported, "refused": refused}
+
+
+BLIND_KEY = {"fu-004": {"1": "A-1", "2": "B-1"}}
+
+
+@pytest.mark.parametrize("rows, message", [
+    ([grade_row("1", accuracy=""), grade_row("2")], "빈칸 1개: fu-004/1"),
+    ([grade_row("1", accuracy="5"), grade_row("2")], "허용되지 않는 값.*accuracy=5"),
+    ([grade_row("1"), grade_row("2", unsupported="2")], "허용되지 않는 값.*unsupported=2"),
+    # 줄 수는 같지만 한 답변이 두 번 들어가고 다른 답변은 빠졌다
+    ([grade_row("1"), grade_row("1", accuracy="0")], "중복된 답변 1개: fu-004/1\\n- 빠진 답변 1개: fu-004/2"),
+    ([grade_row("1"), grade_row("2"), grade_row("1", item_id="fu-999")], "번호표에 없는 답변 1개: fu-999/1"),
+])
+def test_unblind_rejects_invalid_grade_table(rows, message):
+    with pytest.raises(SystemExit, match=message):
+        mv.unblind(rows, BLIND_KEY)
+
+
+def test_unblind_accepts_complete_grade_table():
+    scores = mv.unblind([grade_row("1", accuracy="1"), grade_row("2", refused="1")], BLIND_KEY)
+    assert scores == {"fu-004": {"A": {1: {"accuracy": 1, "unsupported": 0, "refused": 0}},
+                                 "B": {1: {"accuracy": 2, "unsupported": 0, "refused": 1}}}}
+
+
+def test_missing_lesson_names_the_item(monkeypatch):
+    from app.crud import crud_lessons
+
+    monkeypatch.setattr(crud_lessons, "get_lesson_detail", lambda db, lesson_id: None)
+    with pytest.raises(SystemExit, match="fu-004: 레슨 22을 찾을 수 없습니다"):
+        mv.lesson_context_of({"id": "fu-004", "lesson": {"id": 22}}, db=None)
+    assert mv.lesson_context_of({"id": "fu-025"}, db=None) is None
+
+
+def test_sheet_needs_every_run():
+    with pytest.raises(SystemExit, match="답변이 없습니다"):
+        mv.answers_by_item(["no-such-variant"], ["fu-004"])
