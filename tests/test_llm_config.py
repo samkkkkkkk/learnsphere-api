@@ -43,6 +43,16 @@ def test_request_options(groq_env, monkeypatch):
     }
 
 
+def test_groq_only_option_is_not_sent_to_openai(groq_env, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.openai.com/v1")
+    monkeypatch.setenv("CHAT_MODEL", "gpt-6-luna")
+
+    assert "extra_body" not in llm.request_options(1234)
+    model = llm.create_chat_model(max_tokens=4096)
+    assert model.model_name == "gpt-6-luna"
+    assert not model.extra_body
+
+
 def test_chat_model_is_configured_for_groq(groq_env):
     model = llm.create_chat_model(max_tokens=4096)
 

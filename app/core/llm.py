@@ -43,27 +43,37 @@ def request_options(max_tokens: int) -> dict:
       지정하지 않으면 제공자 기본값이 작아 답변이 잘릴 수 있다.
     - include_reasoning=False: Groq 전용 옵션. 추론 과정을 응답에서 빼서 전송량을 줄인다.
       (기본값에서도 추론은 content가 아닌 별도 필드로 오지만, 받을 이유가 없다.)
-      Groq가 아닌 OpenAI 호환 서버로 바꾸면 이 옵션을 지원하는지 확인해야 한다.
+      OpenAI 등 다른 서버는 모르는 필드를 거부할 수 있어 Groq 주소일 때만 보낸다.
     """
-    return {
+    options = {
         "max_completion_tokens": max_tokens,
         "reasoning_effort": reasoning_effort(),
-        "extra_body": {"include_reasoning": False},
     }
+    if is_groq():
+        options["extra_body"] = {"include_reasoning": False}
+    return options
 
 
-def create_chat_model(max_tokens: int):
-    """LangChain용 채팅 모델 (튜터·피드백)."""
+def is_groq() -> bool:
+    return "groq.com" in base_url()
+
+
+def create_chat_model(max_tokens: int, max_retries: int = 2):
+    """LangChain용 채팅 모델 (튜터·피드백).
+
+    max_retries: 한도 초과 등에서 SDK가 다시 보내는 횟수. 하루 한도를 재는 평가 스크립트는 0으로 둔다.
+    """
     from langchain_openai import ChatOpenAI
 
     options = request_options(max_tokens)
     return ChatOpenAI(
+        max_retries=max_retries,
         model=chat_model_name(),
         base_url=base_url(),
         api_key=api_key(),
         max_tokens=options["max_completion_tokens"],  # ChatOpenAI가 max_completion_tokens로 보낸다
         reasoning_effort=options["reasoning_effort"],
-        extra_body=options["extra_body"],
+        extra_body=options.get("extra_body"),
         stream_usage=False,
     )
 
