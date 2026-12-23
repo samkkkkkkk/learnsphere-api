@@ -27,7 +27,7 @@ def base_url() -> str:
 def api_key() -> str:
     key = os.getenv("LLM_API_KEY")
     if not key:
-        raise LLMConfigError("LLM_API_KEY가 설정되지 않았습니다 (.env에 Groq API 키를 넣으세요).")
+        raise LLMConfigError("LLM_API_KEY가 설정되지 않았습니다 (.env에 LLM 제공자의 API 키를 넣으세요).")
     return key
 
 
@@ -120,22 +120,24 @@ def _chat_model_class():
     return UsageSafeChatOpenAI
 
 
-def create_chat_model(max_tokens: int, max_retries: int = 2):
+def create_chat_model(max_tokens: int, max_retries: int = 2,
+                      effort: str | None = None, timeout: float | None = None):
     """LangChain용 채팅 모델 (튜터·피드백).
 
     max_retries: 한도 초과 등에서 SDK가 다시 보내는 횟수. 하루 한도를 재는 평가 스크립트는 0으로 둔다.
     stream_usage: Groq는 요청하지 않아도 사용량을 보내고, 켜면 한 번 더 보낸다. Gemini·OpenAI는
       요청해야 보낸다. 그래서 Groq가 아닐 때만 켠다.
+    effort, timeout: 지정하지 않으면 공통 설정을 따른다. 검색어 수정처럼 짧은 호출에서만 바꾼다.
     """
     options = request_options(max_tokens)
     return _chat_model_class()(
         max_retries=max_retries,
-        timeout=request_timeout(),
+        timeout=timeout or request_timeout(),
         model=chat_model_name(),
         base_url=base_url(),
         api_key=api_key(),
         max_tokens=options["max_completion_tokens"],  # ChatOpenAI가 max_completion_tokens로 보낸다
-        reasoning_effort=options["reasoning_effort"],
+        reasoning_effort=effort or options["reasoning_effort"],
         extra_body=options.get("extra_body"),
         stream_usage=not is_groq(),
     )

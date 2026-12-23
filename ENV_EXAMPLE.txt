@@ -33,11 +33,13 @@ EMBEDDING_BATCH_SIZE=8
 # 서버 기동 시 모델(약 2.6GB)을 미리 올린다. false면 첫 질문 때 로드한다.
 EMBEDDING_PRELOAD=true
 
-# LLM (Groq가 호스팅하는 gpt-oss-120b, OpenAI 호환 API)
-# 튜터 챗·학습 피드백·레슨 생성이 공유한다.
-LLM_API_KEY=your-groq-api-key
-LLM_BASE_URL=https://api.groq.com/openai/v1
-CHAT_MODEL=openai/gpt-oss-120b
+# LLM (Google Gemini 3.1 Flash-Lite, OpenAI 호환 주소). 키 발급: https://aistudio.google.com/apikey
+# 튜터 챗·학습 피드백·레슨 생성이 공유한다. 무료 요금제에 보낸 내용은 Google 제품 개선에 쓰인다.
+# Groq를 쓰려면 세 값을 함께 바꾼다: LLM_BASE_URL=https://api.groq.com/openai/v1, CHAT_MODEL=openai/gpt-oss-120b
+# 주소와 모델을 비워 두면 코드 기본값인 Groq로 연결되므로, Gemini를 쓸 때는 반드시 채워야 한다.
+LLM_API_KEY=your-gemini-api-key
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+CHAT_MODEL=gemini-3.1-flash-lite
 # 답하기 전 추론 강도: low | medium | high (높을수록 정확하지만 첫 응답이 느려짐)
 LLM_REASONING_EFFORT=medium
 

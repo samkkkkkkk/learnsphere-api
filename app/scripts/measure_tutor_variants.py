@@ -3,7 +3,8 @@
 
     # 후속 질문 30문항을 문항마다 3번 실행한다 (LLM API를 실제로 호출한다)
     #   방식은 코드와 설정이 정한다. --variant는 결과에 붙일 이름표다.
-    #   토큰 예산(B)은 기본으로 켜져 있다. A를 다시 재려면 TUTOR_CONTEXT_BUDGET=off를 붙인다.
+    #   A: TUTOR_CONTEXT_BUDGET=off / B: 기본값 / C: TUTOR_QUERY_MODE=rule / D: TUTOR_QUERY_MODE=llm
+    #   D는 문항마다 LLM을 두 번 부르므로 --interval 10 이상으로 잰다 (분당 15건).
     uv run python -m app.scripts.measure_tutor_variants run --variant A --gold-reviewed
     # 기존 30문항의 정답 문서 포함률 (검색만, LLM 호출 없음). B 채택 조건에 쓴다.
     uv run python -m app.scripts.measure_tutor_variants retrieval --variant A
@@ -117,6 +118,13 @@ async def collect(events: AsyncIterator[Dict], started: float) -> Dict:
             "retrieved": retrieved, "history": history, "extra": extra, "calls": calls}
 
 
+def settings() -> Dict:
+    """방식을 정하는 설정. 이름표와 실제 설정이 어긋나지 않았는지 결과에서 확인할 수 있게 남긴다."""
+    from app.agents import tutor_agent, tutor_query
+
+    return {"budget": tutor_agent.budget_enabled(), "query_mode": tutor_query.query_mode()}
+
+
 async def run_one(item: Dict, state: Dict, variant: str, run: int, commit: Optional[str]) -> Dict:
     from app.agents import tutor_agent
 
@@ -160,7 +168,7 @@ async def run(args) -> None:
     path = out_path(args.variant)
     todo = todo_items(items, set(successful(args.variant)), args.runs, args.split)[:args.limit]
     commit = git_commit()
-    print(f"방식 {args.variant}, 모델 {llm.chat_model_name()}, 커밋 {commit}: 이번 {len(todo)}건, "
+    print(f"방식 {args.variant} {settings()}, 모델 {llm.chat_model_name()}, 커밋 {commit}: 이번 {len(todo)}건, "
           f"간격 {args.interval}초", flush=True)
 
     embedding_service.warmup()
@@ -187,7 +195,7 @@ async def run(args) -> None:
             append_jsonl(path, {
                 "id": item["id"], "run": run_no, "variant": args.variant, "split": item["split"],
                 "category": item["category"], "model": llm.chat_model_name(),
-                "reasoning_effort": llm.reasoning_effort(), "commit": commit, **row,
+                "reasoning_effort": llm.reasoning_effort(), "commit": commit, "settings": settings(), **row,
                 "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             })
             calls = row.get("llm_calls") or []
@@ -207,14 +215,17 @@ async def run(args) -> None:
 # --- 기존 30문항 검색 (LLM 없음) ---
 
 def retrieval(args) -> None:
-    """B 채택 조건 1: 기존 30문항의 정답 문서 포함률이 유지되는가."""
-    from app.agents import tutor_agent
+    """기존 30문항의 정답 문서 포함률이 유지되는가. D는 검색어 수정에 LLM을 호출한다."""
+    from app.agents import tutor_agent, tutor_query
     from app.services import embedding_service
 
     embedding_service.warmup()
     rows = []
     for item in read_jsonl(EXISTING_PATH):
         state = {"question": item["question"], "history": [], "lesson_context": None}
+        if tutor_query.query_mode() == "llm" and rows:
+            time.sleep(args.interval)
+        state.update(tutor_agent.rewrite(state))
         docs = tutor_agent.retrieve(state).get("retrieved") or []
         # B는 후보를 더 가져온 뒤 budget 노드가 고른다. 실제로 보내는 문서만 센다. 꺼져 있으면 그대로다.
         docs = tutor_agent.budget({**state, "retrieved": docs}).get("retrieved", docs)
@@ -222,9 +233,10 @@ def retrieval(args) -> None:
         rows.append({"id": item["id"], "category": item["category"], "answerable": item["answerable"],
                      "hit": bool(set(item["gold_sources"]) & sources),
                      "documents": len(docs),
+                     **{k: state[k] for k in EXTRA_STATE_KEYS if k in state},
                      "document_tokens": sum(llm.count_tokens(d["text"]) for d in docs)})
     answerable = [r for r in rows if r["answerable"]]
-    result = {"variant": args.variant, "commit": git_commit(),
+    result = {"variant": args.variant, "settings": settings(), "commit": git_commit(),
               "measured_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
               "answerable": len(answerable), "hit": sum(r["hit"] for r in answerable),
               "avg_document_tokens": round(statistics.mean(r["document_tokens"] for r in rows)),
@@ -499,6 +511,8 @@ def main() -> None:
                             help="평가 문항의 정답 문서를 확정했음 (Claude 작성, Codex 대조, 사용자 승인. 8장)")
     retrieval_parser = sub.add_parser("retrieval")
     retrieval_parser.add_argument("--variant", required=True)
+    retrieval_parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_SECONDS,
+                                  help="LLM을 쓰는 방식(D)에서 요청 사이 간격(초)")
     sub.add_parser("report")
     sheet_parser = sub.add_parser("sheet", help="방식을 가린 채점지")
     sheet_parser.add_argument("--variants", nargs="+", required=True)
