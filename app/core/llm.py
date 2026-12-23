@@ -27,7 +27,7 @@ def base_url() -> str:
 def api_key() -> str:
     key = os.getenv("LLM_API_KEY")
     if not key:
-        raise LLMConfigError("LLM_API_KEY가 설정되지 않았습니다 (.env에 Groq API 키를 넣으세요).")
+        raise LLMConfigError("LLM_API_KEY가 설정되지 않았습니다 (.env에 LLM 제공자의 API 키를 넣으세요).")
     return key
 
 
