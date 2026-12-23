@@ -95,8 +95,6 @@ uv run python -m app.scripts.import_lessons_from_files --content-dir <폴더 경
 | :---: | :---: |
 | ![주간 학습 패턴과 목표별 진도](assets/progress.png) | ![학습 기록을 분석한 진도 리포트](assets/feedback.png) |
 
-<div align="center"><sub>화면의 학습 기록은 데모 데이터입니다.</sub></div>
-
 ### 주요 기능
 
 - **AI 튜터**: 레슨 옆에서 질문하면 그 레슨을 우선 근거로 답합니다. 어느 화면에서든 새 대화를 시작하거나 이어갈 수 있습니다.
