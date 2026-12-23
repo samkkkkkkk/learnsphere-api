@@ -1,19 +1,6 @@
-# app/core/llm.py
-"""LLM 접속 설정. 튜터(tutor_agent)·피드백(feedback_agent)·레슨 생성(openai_service)이 공유한다.
 
-Groq가 호스팅하는 gpt-oss-120b를 OpenAI 호환 API로 호출한다. 클라이언트는 OpenAI SDK와
-LangChain ChatOpenAI를 그대로 쓰고, base_url과 키만 Groq 것으로 바꾼다.
-
-환경 변수
-- LLM_API_KEY          Groq API 키 (필수)
-- LLM_BASE_URL         기본값 https://api.groq.com/openai/v1
-- CHAT_MODEL           기본값 openai/gpt-oss-120b
-- LLM_REASONING_EFFORT low | medium | high (기본 medium)
-
-값은 호출 시점에 읽는다. .env 로드(app.core.database의 load_dotenv)보다 먼저 import돼도
-설정이 빠지지 않게 하기 위해서다.
-"""
 import os
+from functools import lru_cache
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_CHAT_MODEL = "openai/gpt-oss-120b"
@@ -56,28 +43,104 @@ def request_options(max_tokens: int) -> dict:
       지정하지 않으면 제공자 기본값이 작아 답변이 잘릴 수 있다.
     - include_reasoning=False: Groq 전용 옵션. 추론 과정을 응답에서 빼서 전송량을 줄인다.
       (기본값에서도 추론은 content가 아닌 별도 필드로 오지만, 받을 이유가 없다.)
-      Groq가 아닌 OpenAI 호환 서버로 바꾸면 이 옵션을 지원하는지 확인해야 한다.
+      OpenAI 등 다른 서버는 모르는 필드를 거부할 수 있어 Groq 주소일 때만 보낸다.
     """
-    return {
+    options = {
         "max_completion_tokens": max_tokens,
         "reasoning_effort": reasoning_effort(),
-        "extra_body": {"include_reasoning": False},
     }
+    if is_groq():
+        options["extra_body"] = {"include_reasoning": False}
+    return options
 
 
-def create_chat_model(max_tokens: int):
-    """LangChain용 채팅 모델 (튜터·피드백)."""
+def is_groq() -> bool:
+    return "groq.com" in base_url()
+
+
+def keep_last_usage(chunks):
+    """스트리밍 조각의 사용량을 떼어 두었다가, 마지막 값 하나만 끝에 붙인다.
+
+    LangChain은 조각들의 usage_metadata를 더해 최종 사용량을 만든다. 그런데 Gemini는
+    조각마다 그때까지의 누적값을 보내서, 더하면 입력이 조각 수만큼 불어난다
+    (6,890토큰 요청이 160,713으로 기록됨). 사용량을 한 번만 보내는 Groq·OpenAI도
+    마지막 값이 곧 전체라서 결과가 같다.
+    """
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    last = None
+    for chunk in chunks:
+        if chunk.message.usage_metadata:
+            last = chunk.message.usage_metadata
+            chunk.message = chunk.message.model_copy(update={"usage_metadata": None})
+        yield chunk
+    if last:
+        yield ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=last))
+
+
+async def akeep_last_usage(chunks):
+    """keep_last_usage의 비동기판."""
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    last = None
+    async for chunk in chunks:
+        if chunk.message.usage_metadata:
+            last = chunk.message.usage_metadata
+            chunk.message = chunk.message.model_copy(update={"usage_metadata": None})
+        yield chunk
+    if last:
+        yield ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=last))
+
+
+@lru_cache(maxsize=1)
+def _chat_model_class():
     from langchain_openai import ChatOpenAI
 
+    class UsageSafeChatOpenAI(ChatOpenAI):
+        """스트리밍 사용량을 마지막 값으로 기록하는 ChatOpenAI (keep_last_usage 참고)."""
+
+        def _stream(self, *args, **kwargs):
+            yield from keep_last_usage(super()._stream(*args, **kwargs))
+
+        async def _astream(self, *args, **kwargs):
+            async for chunk in akeep_last_usage(super()._astream(*args, **kwargs)):
+                yield chunk
+
+    return UsageSafeChatOpenAI
+
+
+def create_chat_model(max_tokens: int, max_retries: int = 2):
+    """LangChain용 채팅 모델 (튜터·피드백).
+
+    max_retries: 한도 초과 등에서 SDK가 다시 보내는 횟수. 하루 한도를 재는 평가 스크립트는 0으로 둔다.
+    stream_usage: Groq는 요청하지 않아도 사용량을 보내고, 켜면 한 번 더 보낸다. Gemini·OpenAI는
+      요청해야 보낸다. 그래서 Groq가 아닐 때만 켠다.
+    """
     options = request_options(max_tokens)
-    return ChatOpenAI(
+    return _chat_model_class()(
+        max_retries=max_retries,
         model=chat_model_name(),
         base_url=base_url(),
         api_key=api_key(),
         max_tokens=options["max_completion_tokens"],  # ChatOpenAI가 max_completion_tokens로 보낸다
         reasoning_effort=options["reasoning_effort"],
-        extra_body=options["extra_body"],
+        extra_body=options.get("extra_body"),
+        stream_usage=not is_groq(),
     )
+
+
+@lru_cache(maxsize=1)
+def _encoding():
+    import tiktoken
+
+    return tiktoken.get_encoding("o200k_base")
+
+
+def count_tokens(text: str) -> int:
+    """LLM에 보낼 토큰 수를 추정한다. 청킹용 embedding_service.count_tokens와 인코딩이 다르다."""
+    return len(_encoding().encode(text, disallowed_special=()))
 
 
 def _has_text(response) -> bool:

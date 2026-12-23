@@ -13,6 +13,8 @@ os.environ.setdefault("ADMIN_API_KEY", "test-admin-key")
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-for-pytest-0123456789")
 # 서버 기동 시 임베딩 모델(약 2.6GB) 선로드를 끈다. 테스트는 임베딩을 가짜로 대체한다.
 os.environ.setdefault("EMBEDDING_PRELOAD", "false")
+# .env에 Langfuse 키가 있어도 테스트 기록을 실제 프로젝트로 보내지 않는다.
+os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
 
 from contextlib import contextmanager
 

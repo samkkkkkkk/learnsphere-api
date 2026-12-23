@@ -41,6 +41,13 @@ CHAT_MODEL=openai/gpt-oss-120b
 # 답하기 전 추론 강도: low | medium | high (높을수록 정확하지만 첫 응답이 느려짐)
 LLM_REASONING_EFFORT=medium
 
+# Langfuse 추적 (선택). 두 키가 모두 있을 때만 튜터 요청을 기록한다.
+# 질문·답변·문서 원문이 Langfuse로 전송되므로 개발 환경에서만 사용하세요.
+LANGFUSE_PUBLIC_KEY=
+LANGFUSE_SECRET_KEY=
+# 일본 리전. 키를 발급받은 리전과 같아야 한다.
+LANGFUSE_BASE_URL=https://jp.cloud.langfuse.com
+
 # Admin API 인증 키 (관리자 엔드포인트/웹훅 호출 시 X-Admin-API-Key 헤더로 전달)
 ADMIN_API_KEY=your-admin-api-key
 

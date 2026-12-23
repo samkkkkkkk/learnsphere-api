@@ -1,4 +1,3 @@
-# app/api/chat_api.py
 """튜터 챗 API.
 
 Phase 9부터 대화는 DB에 남는다. 이력은 요청 본문이 아니라 DB에서 읽으므로,
@@ -121,7 +120,8 @@ def send_message(session_id: int, request: MessageRequest,
 
     try:
         answer, sources = tutor_agent.run_tutor(
-            request.message, history, lesson_context)
+            request.message, history, lesson_context,
+            trace={"user_id": user.id, "session_id": session_id})
     except tutor_agent.TutorError as e:
         # 원인 예외 메시지는 서버 로그로만 남기고, 클라이언트에는 일반 문구를 준다.
         print(f"  > [Chat] 답변 생성 실패: {e}")
@@ -156,7 +156,8 @@ async def answer_stream(question: str, history: List[ChatTurn],
 
     try:
         async for event in tutor_agent.astream_tutor(
-                question, history, lesson_context):
+                question, history, lesson_context,
+                trace={"user_id": user_id, "session_id": session_id}):
             if event["type"] == "token":
                 chunks.append(event["content"])
                 yield _sse(event)

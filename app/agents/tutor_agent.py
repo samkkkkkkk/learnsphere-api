@@ -1,18 +1,11 @@
-# app/agents/tutor_agent.py
-"""RAG 튜터 에이전트.
 
-retrieve → generate 2노드 선형 그래프. 검색된 React 문서를 근거로 답한다.
-
-대화 이력은 checkpointer 없이 호출자가 주입한다. Phase 9에서 DB가 이력의
-주인이 되므로, 그래프가 별도 저장소를 갖지 않는 편이 단순하다.
-"""
 from typing import AsyncIterator, Dict, List, Optional, Sequence, Tuple, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 
-from ..core import llm
+from ..core import llm, tracing
 from ..core.taxonomy import LEVEL_TO_SUBCATEGORIES
 from ..schemas.chat import ChatTurn
 from ..services import qdrant_service
@@ -28,7 +21,6 @@ TOP_K = 4
 
 # 같은 문서에서 가져올 조각 수 상한. 긴 문서 하나가 TOP_K를 독점하면 "A와 B의 차이"처럼
 # 문서 두 개가 필요한 질문에서 한쪽 근거가 빠진다.
-# 측정: app/scripts/evaluate_retrieval_diversity.py
 MAX_CHUNKS_PER_SOURCE = 2
 
 SYSTEM_PROMPT = (
@@ -59,6 +51,7 @@ class TutorState(TypedDict, total=False):
     history: List[ChatTurn]
     lesson_context: Optional[str]
     retrieved: List[Dict]
+    token_estimate: Dict[str, int]
     answer: str
 
 
@@ -123,6 +116,34 @@ def retrieve(state: TutorState) -> TutorState:
     return {"retrieved": docs}
 
 
+def estimate_tokens(state: TutorState) -> Dict[str, int]:
+    """요청을 구성별로 나눠 토큰을 추정한다. system은 안내문과 문서 제목 등 나머지다."""
+    messages = build_messages(state)
+    parts = {
+        "lesson": llm.count_tokens(state.get("lesson_context") or ""),
+        "documents": sum(llm.count_tokens(doc["text"])
+                         for doc in state.get("retrieved") or []),
+        "history": sum(llm.count_tokens(m.content) for m in messages[1:-1]),
+        "question": llm.count_tokens(state["question"]),
+    }
+    system = llm.count_tokens(messages[0].content) - parts["lesson"] - parts["documents"]
+    return {"system": system, **parts, "total": system + sum(parts.values())}
+
+
+def measure(state: TutorState) -> TutorState:
+    """보내기 전에 토큰 추정치를 추적 기록에 남긴다.
+
+    413처럼 거부된 요청에는 실제 사용량이 없어서, 추정치가 있어야 원인을 알 수 있다.
+    """
+    if not tracing.is_enabled():
+        return {}
+    try:
+        return {"token_estimate": estimate_tokens(state)}
+    except Exception as e:
+        print(f"  > [Tracing] 토큰 추정 실패: {e}")
+        return {}
+
+
 def generate(state: TutorState) -> TutorState:
     """참고 문서를 근거로 답변을 생성한다."""
     try:
@@ -137,12 +158,14 @@ def generate(state: TutorState) -> TutorState:
 
 
 def build_tutor_graph():
-    """retrieve → generate 선형 그래프를 만든다."""
+    """retrieve → measure → generate 선형 그래프를 만든다."""
     graph = StateGraph(TutorState)
     graph.add_node("retrieve", retrieve)
+    graph.add_node("measure", measure)
     graph.add_node("generate", generate)
     graph.add_edge(START, "retrieve")
-    graph.add_edge("retrieve", "generate")
+    graph.add_edge("retrieve", "measure")
+    graph.add_edge("measure", "generate")
     graph.add_edge("generate", END)
     return graph.compile()
 
@@ -182,16 +205,22 @@ def _graph_input(question: str, history: Sequence[ChatTurn],
 
 
 def run_tutor(question: str, history: Sequence[ChatTurn] = (),
-              lesson_context: Optional[str] = None) -> Tuple[str, List[Dict]]:
-    """질문에 대한 답변과 근거 문서 출처({'title', 'source'}) 목록을 반환한다."""
-    result = _get_graph().invoke(_graph_input(question, history, lesson_context))
+              lesson_context: Optional[str] = None,
+              trace: Optional[Dict] = None) -> Tuple[str, List[Dict]]:
+    """질문에 대한 답변과 근거 문서 출처({'title', 'source'}) 목록을 반환한다.
+
+    trace는 추적 기록에 붙일 값이다 (tracing.run_config의 user_id, session_id, metadata).
+    """
+    result = _get_graph().invoke(
+        _graph_input(question, history, lesson_context),
+        config=tracing.run_config("tutor", **(trace or {})))
 
     return result["answer"], _extract_sources(result.get("retrieved"))
 
 
 async def astream_tutor(question: str, history: Sequence[ChatTurn] = (),
-                        lesson_context: Optional[str] = None
-                        ) -> AsyncIterator[Dict]:
+                        lesson_context: Optional[str] = None,
+                        trace: Optional[Dict] = None) -> AsyncIterator[Dict]:
     """답변을 토큰 단위로 흘리고, 마지막에 근거 문서 목록을 낸다.
 
     yield 하는 값은 두 종류뿐이다.
@@ -205,7 +234,8 @@ async def astream_tutor(question: str, history: Sequence[ChatTurn] = (),
 
     try:
         async for event in _get_graph().astream_events(
-                _graph_input(question, history, lesson_context), version="v2"):
+                _graph_input(question, history, lesson_context),
+                config=tracing.run_config("tutor", **(trace or {})), version="v2"):
             kind = event.get("event")
 
             if kind == "on_chat_model_stream":
