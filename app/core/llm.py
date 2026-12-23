@@ -6,6 +6,10 @@ DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_CHAT_MODEL = "openai/gpt-oss-120b"
 DEFAULT_REASONING_EFFORT = "medium"
 REASONING_EFFORTS = ("low", "medium", "high")
+# 응답이 멈춘 요청을 기다리는 최대 시간(초). SDK 기본값은 10분이라, 학습자가 그만큼 기다리게 된다.
+# Gemini 무료에서 응답 없이 멈춘 요청이 실제로 있었다 (2026-12-22, 비교 1건과 확인 요청 1건).
+# 스트리밍에서는 조각 사이의 대기 시간에 적용되므로 긴 답변을 자르지 않는다.
+DEFAULT_TIMEOUT_SECONDS = 90
 
 
 class LLMConfigError(Exception):
@@ -52,6 +56,11 @@ def request_options(max_tokens: int) -> dict:
     if is_groq():
         options["extra_body"] = {"include_reasoning": False}
     return options
+
+
+def request_timeout() -> float:
+    value = os.getenv("LLM_TIMEOUT_SECONDS")
+    return float(value) if value else DEFAULT_TIMEOUT_SECONDS
 
 
 def is_groq() -> bool:
@@ -121,6 +130,7 @@ def create_chat_model(max_tokens: int, max_retries: int = 2):
     options = request_options(max_tokens)
     return _chat_model_class()(
         max_retries=max_retries,
+        timeout=request_timeout(),
         model=chat_model_name(),
         base_url=base_url(),
         api_key=api_key(),

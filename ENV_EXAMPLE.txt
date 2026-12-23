@@ -41,6 +41,10 @@ CHAT_MODEL=openai/gpt-oss-120b
 # 답하기 전 추론 강도: low | medium | high (높을수록 정확하지만 첫 응답이 느려짐)
 LLM_REASONING_EFFORT=medium
 
+# 튜터 토큰 예산. 점수가 낮은 문서를 빼고, 문서와 이전 대화를 정해진 토큰 안으로 줄인다.
+# off면 문서 4개와 이전 대화 10개를 그대로 보낸다. 세부 값은 app/agents/tutor_agent.py의 BUDGET_DEFAULTS.
+TUTOR_CONTEXT_BUDGET=on
+
 # Langfuse 추적 (선택). 두 키가 모두 있을 때만 튜터 요청을 기록한다.
 # 질문·답변·문서 원문이 Langfuse로 전송되므로 개발 환경에서만 사용하세요.
 LANGFUSE_PUBLIC_KEY=

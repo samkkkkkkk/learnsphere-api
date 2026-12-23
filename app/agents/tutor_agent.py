@@ -1,4 +1,5 @@
 
+import os
 from typing import AsyncIterator, Dict, List, Optional, Sequence, Tuple, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -18,6 +19,29 @@ MAX_HISTORY_TURNS = 10
 
 # 질문 하나당 가져올 문서 조각 수.
 TOP_K = 4
+
+# --- 토큰 예산 (B, docs/TUTOR_CONTEXT_REVIEW.md 4.1~4.3) ---
+# A·B 비교에서 채택해 기본으로 켠다(2026-12-23, docs/TUTOR_CONTEXT_REVIEW.md 11장).
+# TUTOR_CONTEXT_BUDGET=off면 예산 없이 예전 방식(A)으로 동작한다.
+# 숫자는 평가셋으로 정한 출발값이며 환경 변수로 바꿀 수 있다.
+BUDGET_DEFAULTS = {
+    "TUTOR_BUDGET_CANDIDATES": 6,       # 예산 안에서 고를 후보 조각 수
+    "TUTOR_MIN_DOC_SCORE": 0.2,         # 이보다 낮은 점수의 문서는 보내지 않는다
+    "TUTOR_DOC_TOKEN_BUDGET": 3500,     # 검색 문서 합계
+    "TUTOR_HISTORY_TOKEN_BUDGET": 1500,  # 이전 대화 합계
+    "TUTOR_MAX_INPUT_TOKENS": 7400,     # 요청 전체. Groq 무료 8,000에서 계산 차이 8%를 뺀 값
+}
+TRUNCATED_MARK = "\n…(이하 생략)"
+
+
+def budget_enabled() -> bool:
+    return os.getenv("TUTOR_CONTEXT_BUDGET", "on").strip().lower() not in ("off", "false", "0")
+
+
+def budget_setting(name: str) -> float:
+    value = os.getenv(name)
+    return float(value) if value else BUDGET_DEFAULTS[name]
+
 
 # 같은 문서에서 가져올 조각 수 상한. 긴 문서 하나가 TOP_K를 독점하면 "A와 B의 차이"처럼
 # 문서 두 개가 필요한 질문에서 한쪽 근거가 빠진다.
@@ -43,7 +67,29 @@ _SUBCATEGORY_TO_LEVEL = {
 
 
 class TutorError(Exception):
-    """튜터 응답 생성 실패. API 레이어가 502로 변환한다."""
+    """튜터 응답 생성 실패. API 레이어가 502로 변환한다.
+
+    kind는 학습자에게 보여줄 안내를 고르는 데 쓴다 (4.5).
+      - too_large: 요청이 모델 한도보다 크다 (413). 기다려도 해결되지 않는다.
+      - rate_limited: 요청이 몰렸다 (429). 잠시 뒤 다시 보내면 된다.
+      - timeout: 응답이 정해진 시간 안에 오지 않았다 (llm.request_timeout).
+      - unknown: 그 밖의 오류.
+    """
+
+    def __init__(self, message: str, kind: str = "unknown"):
+        super().__init__(message)
+        self.kind = kind
+
+
+def error_kind(error: BaseException) -> str:
+    if isinstance(error, TimeoutError) or type(error).__name__ == "APITimeoutError":
+        return "timeout"
+    status = getattr(error, "status_code", None)
+    if status == 413:
+        return "too_large"
+    if status == 429:
+        return "rate_limited"
+    return "unknown"
 
 
 class TutorState(TypedDict, total=False):
@@ -52,6 +98,8 @@ class TutorState(TypedDict, total=False):
     lesson_context: Optional[str]
     retrieved: List[Dict]
     token_estimate: Dict[str, int]
+    excluded_documents: int
+    trimmed_history: int
     answer: str
 
 
@@ -110,10 +158,104 @@ def build_messages(state: TutorState) -> List[BaseMessage]:
 # --- 노드 ---
 
 def retrieve(state: TutorState) -> TutorState:
-    """질문과 가까운 문서 조각을 검색한다."""
+    """질문과 가까운 문서 조각을 검색한다. 예산을 켜면 후보를 더 가져와 budget 노드가 고른다."""
+    top_k = int(budget_setting("TUTOR_BUDGET_CANDIDATES")) if budget_enabled() else TOP_K
     docs = qdrant_service.search_similar(
-        state["question"], top_k=TOP_K, max_per_source=MAX_CHUNKS_PER_SOURCE)
+        state["question"], top_k=top_k, max_per_source=MAX_CHUNKS_PER_SOURCE)
     return {"retrieved": docs}
+
+
+def select_documents(docs: Sequence[Dict], min_score: float, budget: int) -> List[Dict]:
+    """점수가 기준 이상인 조각을 점수 순으로 예산까지 담는다.
+
+    예산을 넘는 조각은 건너뛰고 다음 조각을 본다. 짧은 조각이 뒤에 있으면 담길 수 있다.
+    """
+    kept, used = [], 0
+    for doc in sorted(docs, key=lambda d: d.get("score", 0), reverse=True):
+        if doc.get("score", 0) < min_score:
+            continue
+        tokens = llm.count_tokens(doc["text"])
+        if used + tokens <= budget:
+            kept.append(doc)
+            used += tokens
+    return kept
+
+
+def truncate_to_tokens(text: str, budget: int) -> str:
+    """앞에서부터 budget 토큰만 남긴다. 잘렸다는 표시를 붙인다."""
+    mark_tokens = llm.count_tokens(TRUNCATED_MARK)
+    encoding = llm._encoding()
+    tokens = encoding.encode(text, disallowed_special=())
+    if len(tokens) <= budget:
+        return text
+    return encoding.decode(tokens[:max(0, budget - mark_tokens)]) + TRUNCATED_MARK
+
+
+def select_history(history: Sequence[ChatTurn], budget: int) -> List[ChatTurn]:
+    """최근 대화부터 예산까지 담는다.
+
+    가장 최근 메시지(보통 직전 답변)가 예산보다 길면 빼지 않고 잘라서 넣는다.
+    직전 답변이 없으면 "더 쉽게 설명해줘" 같은 후속 질문을 이해할 수 없기 때문이다.
+    """
+    recent = list(history)[-MAX_HISTORY_TURNS:]
+    kept: List[ChatTurn] = []
+    used = 0
+    for turn in reversed(recent):
+        tokens = llm.count_tokens(turn.content)
+        if used + tokens <= budget:
+            kept.append(turn)
+            used += tokens
+        elif not kept:
+            kept.append(ChatTurn(role=turn.role, content=truncate_to_tokens(turn.content, budget)))
+            break
+        else:
+            break
+    return list(reversed(kept))
+
+
+def budget(state: TutorState) -> TutorState:
+    """문서와 이전 대화를 토큰 예산에 맞춘다. 꺼져 있으면 아무것도 바꾸지 않는다.
+
+    마지막으로 전체 크기를 확인해, 넘으면 점수가 낮은 문서부터 뺀다.
+    문서를 모두 빼도 넘으면(레슨이나 질문이 아주 긴 경우) 그대로 보낸다.
+    토큰을 세지 못하면 답변을 막지 않고 점수 기준만 적용한다 (budget_without_tokens).
+    """
+    if not budget_enabled():
+        return {}
+    candidates = list(state.get("retrieved") or [])
+    try:
+        docs = select_documents(candidates, budget_setting("TUTOR_MIN_DOC_SCORE"),
+                                int(budget_setting("TUTOR_DOC_TOKEN_BUDGET")))
+        history = list(state.get("history") or [])
+        kept_history = select_history(history, int(budget_setting("TUTOR_HISTORY_TOKEN_BUDGET")))
+
+        limit = int(budget_setting("TUTOR_MAX_INPUT_TOKENS"))
+        while docs and estimate_tokens({**state, "retrieved": docs, "history": kept_history})["total"] > limit:
+            docs = docs[:-1]  # 점수 순으로 담았으므로 마지막이 가장 낮다
+    except Exception as e:
+        print(f"  > [Tutor] 토큰 예산을 적용하지 못해 점수 기준만 적용: {e}")
+        return budget_without_tokens(candidates)
+
+    return {"retrieved": docs, "history": kept_history,
+            "excluded_documents": len(candidates) - len(docs),
+            "trimmed_history": len(history[-MAX_HISTORY_TURNS:]) - len(kept_history)}
+
+
+def budget_without_tokens(candidates: Sequence[Dict]) -> TutorState:
+    """토큰을 세지 못할 때(인코딩 파일을 불러오지 못한 경우 등)의 대체 동작.
+
+    점수가 낮은 문서는 빼고, 예산을 끈 때와 같은 개수(TOP_K)까지만 보낸다.
+    후보를 더 가져오므로(TUTOR_BUDGET_CANDIDATES) 그대로 보내면 예산을 끈 때보다 요청이 커진다.
+    이전 대화는 예산을 끈 때와 같다(최근 MAX_HISTORY_TURNS개).
+    """
+    min_score = BUDGET_DEFAULTS["TUTOR_MIN_DOC_SCORE"]
+    try:
+        min_score = budget_setting("TUTOR_MIN_DOC_SCORE")
+    except ValueError:
+        pass
+    docs = sorted((d for d in candidates if d.get("score", 0) >= min_score),
+                  key=lambda d: d.get("score", 0), reverse=True)[:TOP_K]
+    return {"retrieved": docs, "excluded_documents": len(candidates) - len(docs)}
 
 
 def estimate_tokens(state: TutorState) -> Dict[str, int]:
@@ -149,7 +291,7 @@ def generate(state: TutorState) -> TutorState:
     try:
         response = llm.invoke_chat(_get_llm(), build_messages(state))
     except Exception as e:
-        raise TutorError(f"LLM 호출 중 오류: {e}") from e
+        raise TutorError(f"LLM 호출 중 오류: {e}", error_kind(e)) from e
 
     content = response.content
     if not content:
@@ -158,13 +300,15 @@ def generate(state: TutorState) -> TutorState:
 
 
 def build_tutor_graph():
-    """retrieve → measure → generate 선형 그래프를 만든다."""
+    """retrieve → budget → measure → generate 선형 그래프를 만든다."""
     graph = StateGraph(TutorState)
     graph.add_node("retrieve", retrieve)
+    graph.add_node("budget", budget)
     graph.add_node("measure", measure)
     graph.add_node("generate", generate)
     graph.add_edge(START, "retrieve")
-    graph.add_edge("retrieve", "measure")
+    graph.add_edge("retrieve", "budget")
+    graph.add_edge("budget", "measure")
     graph.add_edge("measure", "generate")
     graph.add_edge("generate", END)
     return graph.compile()
@@ -247,9 +391,12 @@ async def astream_tutor(question: str, history: Sequence[ChatTurn] = (),
             elif kind == "on_chain_end":
                 # retrieve 노드(그리고 그래프 전체)의 출력에 검색 결과가 실려 온다.
                 output = event.get("data", {}).get("output")
-                if isinstance(output, dict) and output.get("retrieved"):
-                    retrieved = output["retrieved"]
+                # budget 노드가 문서를 모두 빼면 빈 목록이 온다. 그것도 반영해야 출처에서 빠진다.
+                if isinstance(output, dict) and "retrieved" in output:
+                    retrieved = output["retrieved"] or []
+    except TutorError:
+        raise
     except Exception as e:
-        raise TutorError(f"LLM 스트리밍 중 오류: {e}") from e
+        raise TutorError(f"LLM 스트리밍 중 오류: {e}", error_kind(e)) from e
 
     yield {"type": "sources", "sources": _extract_sources(retrieved)}
