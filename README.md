@@ -1,152 +1,252 @@
-# LearnSphere API
+<div align="center">
 
-React 학습 플랫폼 **LearnSphere**의 백엔드 API 서버입니다.
+<img src="assets/logo.svg" width="72" alt="LearnSphere 로고" />
 
-Qdrant(벡터 DB)에 인덱싱된 React 공식 문서를 컨텍스트로 활용해 LLM(Groq의 `gpt-oss-120b`)으로 한국어 학습 콘텐츠(레슨)를 자동 생성하고, 생성된 레슨을 **PostgreSQL(세대/버전 모델)**로 관리·제공하며, 같은 문서를 근거로 **RAG 튜터 챗**을 제공합니다. 여기에 **학습 관리**(목표·일정·진도·AI 피드백)와 **관리자 문서 업로드 인덱싱** 기능을 더해 학습 루프 전반을 지원합니다.
+# LearnSphere
 
-## 주요 기능
+**공식 문서를 근거로 답하는 AI 튜터와 함께 React를 배우는 학습 플랫폼**
 
-- **레슨 자동 생성**: 레벨(초급/중급/고급)별로 Qdrant에서 토픽 컨텍스트를 수집하고, LLM으로 핵심 개념·코드 예시·퀴즈가 포함된 레슨을 생성해 DB에 적재 (백그라운드 실행, 세대 단위 원자 전환 — 진행 중에도 이전 세대 서빙)
-- **레슨 제공 API**: 프론트엔드(Vite/CRA)를 위한 레벨별 레슨 목록 및 개별 레슨 조회 (ID 기반)
-- **세대/버전 관리**: 재생성마다 불변 버전이 쌓이며, 관리자 API로 버전 단위 복원·세대 단위 전환 지원 (데이터 손실 없는 왕복)
-- **AI 튜터 챗 (RAG)**: LangGraph 튜터가 질문을 임베딩해 Qdrant에서 근거 문서를 검색하고 답변 생성. 멀티턴 대화는 DB에 영속화되며, 답변은 SSE로 토큰 단위 스트리밍
-- **학습자 인증**: 가입·로그인(bcrypt + JWT HS256). 튜터 챗·학습 관리는 로그인 사용자 전용이며 리소스 소유권을 검사
-- **학습 관리**: 학습 목표·일정 CRUD, 진도율 집계 대시보드, 레슨 진도 기록, 로컬 데이터 이관, LLM 기반 AI 학습 피드백 (모두 학습자 소유권 검사)
-- **문서 업로드 인덱싱**: 관리자가 문서(pdf/md/txt)를 업로드하면 백그라운드에서 청킹·임베딩 후 별도 Qdrant 컬렉션(`uploaded-docs-kure-v3`)에 색인 (React 문서 컬렉션과 분리, 결정적 `uuid5` ID로 재업로드 시 멱등)
-- **웹훅**: 원본 데이터 변경 이벤트 수신 시 콘텐츠 재생성 파이프라인 트리거
+<img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11 이상" />
+<img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
+<img src="https://img.shields.io/badge/LangGraph-1C3C3C?style=flat-square&logo=langchain&logoColor=white" alt="LangGraph" />
+<img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
+<img src="https://img.shields.io/badge/Qdrant-1.18-DC244C?style=flat-square&logo=qdrant&logoColor=white" alt="Qdrant 1.18" />
 
-## 기술 스택
+[측정 결과](#측정-결과) · [빠른 시작](#빠른-시작) · [화면](#화면) · [동작 방식](#동작-방식) · [설계 결정](#설계-결정) · [문서](#문서) · [프론트엔드 저장소](https://github.com/samkkkkkkk/learnsphere-frontend)
 
-| 구분 | 기술 |
-|---|---|
-| 웹 프레임워크 | FastAPI + Uvicorn |
-| 관계형 DB | PostgreSQL (SQLAlchemy 2.0, alembic) |
-| 벡터 DB | Qdrant |
-| LLM | `openai/gpt-oss-120b` (Groq 호스팅, OpenAI 호환 API) |
-| 임베딩 | 로컬 모델 `nlpai-lab/KURE-v3` (sentence-transformers, 2048차원) — 선택 근거: [EMBEDDING_MODEL_COMPARISON.md](EMBEDDING_MODEL_COMPARISON.md) |
-| 에이전트 | LangGraph + LangChain Core (RAG 튜터 · AI 피드백) |
-| 문서 처리 | pypdf (pdf/md/txt 추출·청킹) |
-| 인증 | PyJWT (HS256) + bcrypt |
-| 테스트 | pytest (인메모리 SQLite) |
+<img src="assets/tutor-demo.gif" width="900" alt="조건부 렌더링 레슨에서 질문하면 튜터가 출처와 함께 답하고, 출처를 누르면 리스트 렌더링 레슨이 열리는 화면" />
 
-> 의존성은 [uv](https://docs.astral.sh/uv/)로 관리합니다 (`pyproject.toml` + `uv.lock`).
+
+</div>
+
+
+LearnSphere는 프로그래밍 입문자가 수준에 맞는 레슨으로 React를 배우고, 막히는 부분을 AI 튜터에게 바로 질문하는 학습 플랫폼입니다.
+
+---
+
+## 측정 결과
+
+| 항목 | 비교 기준 | 결과 | 근거 |
+|---|---:|---:|---|
+| 정답 문서를 1위로 찾은 질문 | bge-m3 16/25 | **KURE-v3 23/25** | [임베딩 비교](EMBEDDING_MODEL_COMPARISON.md) |
+| 튜터의 평균 입력 토큰 | 개선 전 5,484 | **2,062** (62% 감소) | [설계 결정 3](#3-튜터-개선안-세-가지를-정확도와-토큰-사용량으로-비교해-골랐습니다) |
+| 튜터가 맞힌 문항 | 개선 전 15/20 | **18/20** | [설계 결정 3](#3-튜터-개선안-세-가지를-정확도와-토큰-사용량으로-비교해-골랐습니다) |
+| 연결이 끊겼을 때 답변 저장 | 완료 후 저장 1/300 | **300/300** | [측정 스크립트](app/scripts/measure_sse_persistence.py) |
+| 한 문서가 검색 상위 4개 중 3개 이상 차지 | 제한 전 15/25 | **0/25** | [측정 스크립트](app/scripts/evaluate_retrieval_diversity.py) |
+
+---
 
 ## 빠른 시작
 
+**준비물**: [uv](https://docs.astral.sh/uv/), Docker, [Gemini API 키](https://aistudio.google.com/apikey), Node.js 20.19.3 이상
+
+### 1. 백엔드
+
 ```bash
-# 1. 의존성 설치 (uv가 .venv 생성 + uv.lock 기준으로 설치)
+git clone https://github.com/samkkkkkkk/learnsphere-api.git && cd learnsphere-api
+
+# 의존성과 환경 변수
 uv sync
+cp ENV_EXAMPLE.txt .env             # LLM_API_KEY, ADMIN_API_KEY, JWT_SECRET_KEY를 채우세요
 
-# 2. 환경 변수 설정 (ENV_EXAMPLE.txt 참고하여 .env 생성)
-#    DATABASE_URL, QDRANT_URL, QDRANT_API_KEY, QDRANT_COLLECTION, QDRANT_DOCS_COLLECTION,
-#    LLM_API_KEY(Groq), CHAT_MODEL, EMBEDDING_MODEL, ADMIN_API_KEY, JWT_SECRET_KEY
+# PostgreSQL, Qdrant 실행과 스키마 생성
+docker compose up -d --wait
+uv run alembic upgrade head
 
-# 3. PostgreSQL·Qdrant 실행 (Docker)
-docker compose up -d --wait       # postgres:16 + qdrant 컨테이너 시작 (healthy까지 대기)
+# 데이터 준비 (처음 한 번)
+uv run python index_data.py         # React 문서 임베딩과 인덱싱 (Apple GPU 기준 약 12분)
+uv run python -m app.scripts.seed   # 학습 콘텐츠 메타데이터
 
-# 4. DB 스키마 마이그레이션 (alembic)
-uv run alembic upgrade head       # 신규 DB: 전체 테이블 생성
-# (create_all 시절부터 쓰던 기존 DB는 최초 1회 `uv run alembic stamp 0001` 후 upgrade)
-
-# 5. (최초 1회) 데이터 준비
-uv run python index_data.py       # React 문서 → KURE-v3 임베딩 → Qdrant 인덱싱 (Apple GPU 기준 약 12분)
-uv run python -m app.scripts.seed # 메타데이터 → PostgreSQL 시딩
-
-# 6. 서버 실행 (포트 8000)
+# 서버 실행
 uv run uvicorn app.main:app --reload
 ```
 
-서버 실행 후 http://127.0.0.1:8000/docs 에서 Swagger UI로 API를 확인할 수 있습니다.
+첫 실행 때 임베딩 모델(약 2.1GB)을 내려받습니다. 서버가 켜지면 http://127.0.0.1:8000/docs 에서 API를 확인할 수 있습니다. 각 스크립트가 어떤 데이터를 만드는지는 [데이터 준비](docs/OPERATIONS.md#데이터-준비)에 정리했습니다.
 
-테스트는 `uv run pytest`로 실행합니다 (외부 API 없이 인메모리 SQLite로 동작하며, 느린 테스트는 `-m "not slow"`로 제외).
-
-> PostgreSQL과 Qdrant는 `docker-compose.yml`로 실행합니다. PostgreSQL 접속 정보(`user`/`password`/`learnsphere_db`/포트 5432)는 `.env`의 `POSTGRES_*`로 오버라이드할 수 있으며 `DATABASE_URL`과 일치해야 합니다.
->
-> **Qdrant(셀프호스팅)**: `127.0.0.1:6333`에 인증 없이 뜨므로 `.env`의 `QDRANT_URL=http://localhost:6333`, `QDRANT_API_KEY`는 비워둡니다. 벡터는 `learnsphere_qdrant_data` 볼륨에 저장되며 `docker compose down -v`를 하면 함께 지워집니다(다시 `index_data.py` 필요, 업로드 문서는 원본을 보관하지 않으므로 재업로드 필요). 대시보드: http://localhost:6333/dashboard
->
-> **임베딩 (로컬 KURE-v3)**: 첫 실행 때 Hugging Face에서 모델(약 2.1GB)을 내려받고, 서버는 기동 시 모델을 메모리(약 2.6GB)에 미리 올립니다(`EMBEDDING_PRELOAD`). 청크 토큰 수를 세는 tiktoken도 첫 실행 때 인코딩 파일을 한 번 내려받습니다.
->
-> **임베딩 컬렉션 주의**: KURE-v3(2048차원)로 전환하면서 컬렉션을 `react-docs-kure-v3`, `uploaded-docs-kure-v3`로 새로 만들었습니다. 이전 컬렉션 `react-docs-openai`(OpenAI 1536차원), `react-docs-complete`(384차원)는 차원이 달라 호환되지 않으므로 `.env`의 `QDRANT_COLLECTION`·`QDRANT_DOCS_COLLECTION`을 새 이름으로 맞추세요.
->
-> **LLM (Groq)**: 튜터·피드백·레슨 생성은 Groq의 `openai/gpt-oss-120b`를 호출합니다. `.env`의 `LLM_API_KEY`에 Groq API 키를 넣으세요. 질문과 검색된 문서가 Groq로 전송됩니다.
->
-> **Groq 요청 한도 주의 (2026-12-15 확인, on_demand 티어)**: 분당 8,000토큰이며 입력 토큰 기준으로 셉니다. 튜터 질문 1건이 검색 문서 4개를 포함해 약 5,000~8,000토큰이라 **분당 1건 남짓**만 처리됩니다. 한도를 넘으면 SDK가 기다렸다 재시도해 응답이 10초 이상 늦어집니다. 레슨 생성은 토픽 문서 전체를 컨텍스트로 보내므로, 컨텍스트가 약 6,500토큰을 넘는 토픽(48개 중 27개)은 **413으로 거부**됩니다. 한도는 Groq 콘솔(Settings → Limits)에서 확인하세요.
-
-## 주요 엔드포인트
-
-| 메서드 | 경로 | 설명 |
-|---|---|---|
-| GET | `/api/health` | 헬스 체크 |
-| GET | `/api/v1/lessons` | 레벨별 레슨 목록 조회 |
-| GET | `/api/v1/lessons/{lesson_id}` | 개별 레슨 조회 (활성 버전) |
-| GET | `/api/v1/contents/{subject_name}` | 과목별 콘텐츠 메타데이터 조회 |
-| POST | `/api/v1/auth/signup` | 학습자 가입 → JWT 발급 |
-| POST | `/api/v1/auth/login` | 학습자 로그인 → JWT 발급 |
-| GET | `/api/v1/auth/me` | 내 정보 조회 (Bearer 토큰) |
-| POST | `/api/v1/chat/sessions` | 튜터 챗 세션 생성 (레슨 연결 가능) |
-| GET | `/api/v1/chat/sessions` | 내 세션 목록 조회 |
-| GET | `/api/v1/chat/sessions/{id}/messages` | 세션 메시지 목록 조회 |
-| POST | `/api/v1/chat/sessions/{id}/stream` | 질문 전송 (SSE 토큰 스트리밍) |
-| POST | `/api/v1/chat/sessions/{id}/messages` | 질문 전송 (비스트리밍 폴백) |
-| POST · GET · PATCH · DELETE | `/api/v1/learning/goals[/{id}]` | 학습 목표 CRUD (학습자) |
-| POST · GET · PATCH · DELETE | `/api/v1/learning/schedules[/{id}]` | 학습 일정 CRUD (학습자) |
-| GET | `/api/v1/learning/dashboard` | 진도율·통계 대시보드 (학습자) |
-| POST | `/api/v1/learning/feedback` | AI 학습 피드백 생성 (학습자) |
-| PUT · GET | `/api/v1/learning/lesson-progress[/{lesson_id}]` | 레슨 진도 기록·조회 (학습자) |
-| POST | `/api/v1/learning/lesson-progress/import` · `/api/v1/learning/import` | 로컬 데이터 일괄 이관 (학습자) |
-| POST · GET · DELETE | `/api/v1/admin/documents[/{id}]` | [관리자] 문서 업로드(202)·목록·조회·삭제 (RAG 인덱싱) |
-| POST | `/api/v1/admin/generate-all-content` | [관리자] 전체 레슨 재생성 (백그라운드, 중복 실행 시 409) |
-| GET | `/api/v1/admin/generations` | [관리자] 생성 세대 목록 조회 |
-| POST | `/api/v1/admin/generations/{id}/activate` | [관리자] 특정 세대로 일괄 전환 |
-| GET | `/api/v1/admin/lessons/{id}/versions` | [관리자] 레슨 버전 목록 조회 |
-| POST | `/api/v1/admin/lessons/{id}/restore` | [관리자] 특정 버전으로 복원 |
-
-인증 체계는 두 가지입니다.
-
-| 체계 | 헤더 | 적용 대상 |
-|---|---|---|
-| 관리자 | `X-Admin-API-Key` (`.env`의 `ADMIN_API_KEY`) | `/admin/*` (문서 업로드 포함), `/webhooks/*` |
-| 학습자 | `Authorization: Bearer <JWT>` | `/chat/*`, `/learning/*`, `/auth/me` |
-
-레슨 조회와 가입·로그인은 인증 없이 공개되어 있습니다.
-
-## 문서 업로드 RAG 인덱싱 (관리자용)
-
-pdf/md/txt 문서를 업로드하면 백그라운드에서 청킹 → 임베딩 → Qdrant 인덱싱됩니다. 업로드 문서는 전용 컬렉션(`QDRANT_DOCS_COLLECTION`, 기본 `uploaded-docs`)에 저장되어 기존 React 문서 검색·레슨 생성에는 영향을 주지 않습니다. 모든 엔드포인트는 `X-Admin-API-Key` 헤더가 필요합니다.
-
-| 메서드 | 경로 | 설명 |
-|---|---|---|
-| POST | `/api/v1/admin/documents` | 파일 업로드(multipart `file`) → 202 + document_id. 같은 파일명은 409 |
-| GET | `/api/v1/admin/documents` | 업로드 문서 목록 |
-| GET | `/api/v1/admin/documents/{id}` | 상태 조회 (pending → processing → completed/failed) |
-| DELETE | `/api/v1/admin/documents/{id}` | 문서 삭제 (Qdrant 포인트 + DB 행). 삭제 후 같은 파일명 재업로드 가능 |
+### 2. 프론트엔드
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/v1/admin/documents \
-  -H "X-Admin-API-Key: $ADMIN_API_KEY" -F "file=@guide.md"
+git clone https://github.com/samkkkkkkk/learnsphere-frontend.git && cd learnsphere-frontend
+npm install && npm run dev          # http://localhost:5173
 ```
 
-> **한계**: 파일 크기 상한은 20MB입니다. 서버 재시작 시 pending/processing에 멈춘 문서는 자동 복구되지 않으므로, 삭제 후 재업로드하세요. (업로드 문서는 색인만 되며, 튜터 챗 검색 연동은 로드맵입니다.)
+### 레슨 채우기
 
-## 프로젝트 구조
+여기까지 마치면 레슨 목록은 비어 있습니다. 둘 중 한 가지 방법으로 채우세요.
+
+```bash
+# 방법 1: LLM으로 생성 (서버가 실행 중이어야 합니다)
+curl -X POST http://127.0.0.1:8000/api/v1/admin/generate-all-content \
+  -H "X-Admin-API-Key: <ADMIN_API_KEY 값>"
+
+# 방법 2: 가지고 있는 레슨 JSON 가져오기 (파일명: 레벨_번호_슬러그.json)
+uv run python -m app.scripts.import_lessons_from_files --content-dir <폴더 경로>
+```
+
+---
+
+## 화면
+
+| 레슨 | 퀴즈 |
+| :---: | :---: |
+| ![레슨 목록과 본문, 코드 예시](assets/lesson.png) | ![정답을 확인하고 스스로 채점하는 퀴즈](assets/quiz.png) |
+
+| 진도 현황 | AI 학습 피드백 |
+| :---: | :---: |
+| ![주간 학습 패턴과 목표별 진도](assets/progress.png) | ![학습 기록을 분석한 진도 리포트](assets/feedback.png) |
+
+<div align="center"><sub>화면의 학습 기록은 데모 데이터입니다.</sub></div>
+
+### 주요 기능
+
+- **AI 튜터**: 레슨 옆에서 질문하면 그 레슨을 우선 근거로 답합니다. 어느 화면에서든 새 대화를 시작하거나 이어갈 수 있습니다.
+- **레슨과 퀴즈**: 초급, 중급, 고급으로 나뉘며 마지막으로 본 레슨부터 이어서 엽니다. 퀴즈는 정답을 보고 스스로 채점합니다.
+- **학습 관리**: 목표와 일정을 세우고 진도를 확인합니다. 목표에 연결한 레벨의 퀴즈를 마치면 진도에 반영되고, 학습 기록을 바탕으로 AI 피드백을 받습니다.
+- **관리자**: 레슨을 다시 생성하고, 버전을 전환하거나 복원하고, 문서(pdf, md, txt)를 올립니다.
+
+---
+
+## 동작 방식
+
+<div align="center">
+
+<img src="docs/architecture-overview.png" width="720" alt="브라우저가 Vite 개발 서버를 거쳐 FastAPI 백엔드를 호출하고, 백엔드가 PostgreSQL, Qdrant, Gemini API, Langfuse와 연결되는 전체 구성도" />
+
+</div>
+
+<details>
+<summary>백엔드 모듈 구조</summary>
+
+<br />
+
+<a href="docs/architecture.png"><img src="docs/architecture.png" alt="API 라우터가 튜터, 피드백, 레슨 생성, 문서 업로드 모듈을 거쳐 PostgreSQL, Qdrant, Gemini API로 이어지는 모듈 구조도" /></a>
+
+</details>
+
+### 튜터가 답하는 과정
+
+<div align="center">
+
+<img src="docs/data-flow.png" width="560" alt="사용자 질문을 KURE-v3로 임베딩해 Qdrant에서 문서를 찾고, 레슨 본문과 최근 대화를 더해 Gemini가 답변을 스트리밍하는 흐름도" />
+
+</div>
+
+답변은 FastAPI를 거쳐 브라우저로 전달되고, 질문과 답변은 PostgreSQL에 저장됩니다.
+
+<details>
+<summary>저장 시점까지 포함한 상세 순서</summary>
+
+<br />
+
+<a href="docs/sequence.drawio.png"><img src="docs/sequence.drawio.png" alt="질문 전송부터 세션 확인, 질문 저장, 문서 검색, Gemini 답변 생성, SSE 스트리밍, 답변 저장, Langfuse 추적 전송까지 18단계를 나타낸 시퀀스 다이어그램" /></a>
+
+
+- **Context 구성(11번)**: 점수가 낮은 문서를 빼고 토큰 예산에 맞춥니다.
+- **답변 생성 실패**: `200 OK`를 이미 보낸 뒤이므로 상태 코드 대신 SSE `error` 이벤트로 알립니다.
+- **답변 저장(17번)**: 중간에 끊겨도 그때까지 받은 답변을 저장합니다.
+
+</details>
+
+### 기술 스택
+
+| 구분 | 기술 |
+|---|---|
+| 웹 · 인증 | FastAPI, Uvicorn, PyJWT (HS256), bcrypt |
+| 데이터 | PostgreSQL 16, SQLAlchemy 2.0, Alembic, Qdrant |
+| AI | LangGraph, LangChain Core, Google Gemini `gemini-3.1-flash-lite` (OpenAI 호환 API), `nlpai-lab/KURE-v3` (sentence-transformers) |
+| 문서 처리 | pypdf, tiktoken |
+| 추적 | Langfuse (선택) |
+| 도구 | uv, pytest, Docker Compose |
+
+---
+
+## 설계 결정
+
+### 1. 임베딩 모델을 직접 비교해 골랐습니다
+
+임베딩을 OpenAI에서 로컬 모델로 바꾸면서 30문항 평가셋을 만들었습니다. 아래는 답변 가능한 25문항의 검색 결과입니다.
+
+| 모델 | Hit@4 | MRR@10 | 정답이 1위 | GPU 메모리 | 벡터 용량 |
+|---|---:|---:|---:|---:|---:|
+| **KURE-v3 (선택)** | **1.00** | **0.960** | **23/25** | 2.6GB | 6.7MB |
+| KURE-v2 | 1.00 | 0.840 | 18/25 | 3.1GB | 349.7MB |
+| KURE-v1 | 0.92 | 0.810 | 17/25 | 1.1GB | 3.4MB |
+| bge-m3 | 0.84 | 0.752 | 16/25 | 1.1GB | 3.4MB |
+
+- **결정**: KURE-v3는 정답 문서를 1위로 찾은 문항이 가장 많았고, 기존 단일 벡터 구조를 그대로 쓸 수 있었습니다. 대신 bge-m3보다 메모리를 더 씁니다.
+
+전체 분석은 [임베딩 비교 결과](EMBEDDING_MODEL_COMPARISON.md)에 있습니다.
+
+### 2. 스트리밍이 끊겨도 받은 답변이 기록에 남습니다
+
+- **문제**: 답변을 스트리밍이 끝난 뒤에 저장하면, 연결이 먼저 끊겼을 때 화면에서 본 답변이 대화 기록에 남지 않습니다.
+- **해결**: 질문은 스트림을 시작하기 전에 저장합니다. 답변은 토큰을 모아 두었다가 `finally`에서 저장하므로 완료, 오류, 중도 종료를 모두 처리합니다.
+- **주의한 점**: 요청에 묶인 DB 세션은 스트림보다 먼저 닫힐 수 있습니다. 그래서 별도의 짧은 세션을 열고 대화 소유권을 다시 확인한 뒤 저장합니다.
+- **확인**: 첫 토큰, 중간, 완료 직전에 100번씩 연결을 끊었고, 300번 모두 화면에 보인 내용이 저장됐습니다.
+
+### 3. 튜터 개선안 세 가지를 정확도와 토큰 사용량으로 비교해 골랐습니다
+
+- **문제**: "어려워" 같은 후속 질문에 무관한 문서를 수천 토큰씩 붙였고, 요청 한 건이 당시 쓰던 Groq의 무료 한도(분당 8,000토큰)를 넘으면 튜터가 답하지 못했습니다.
+
+| | A: 개선 전 | **B: 토큰 예산 (선택)** | C: B + 규칙으로 재검색 | D: B + LLM이 검색어 수정 |
+|---|---:|---:|---:|---:|
+| 평균 입력 토큰 | 5,484 | **2,062** | 3,598 | 4,272 |
+| 건당 비용 (유료 단가 환산) | $0.0026 | **$0.0017** | $0.0021 | $0.0025 |
+| 후속 질문에서 정답 문서를 찾음 | 27/72 | 24/72 | 60/72 | **67/72** |
+| 맞힌 문항, 1차 채점 (A·B) | 15/20 | **18/20** | - | - |
+| 맞힌 문항, 2차 채점 (B·C·D) | - | 17/20 | 16/20 | **18/20** |
+
+- **결정**: B를 선택했습니다. D는 검색이 크게 좋아졌지만 맞힌 문항은 B보다 1개 많았고, 토큰은 2배 넘게 썼습니다. 
+- **배운 점**: 정답 문서를 찾아도 답변이 나빠질 수 있습니다. "여기 나온 예제 더 쉽게 설명해줘"라는 질문에 C와 D는 레슨의 예제 대신 검색된 문서의 다른 예제를 설명했습니다.
+
+---
+
+## API와 테스트
+
+| 그룹 | 경로 (`/api/v1`) | 인증 |
+|---|---|---|
+| 레슨 | `/lessons`, `/contents/{subject_name}` | 없음 |
+| 계정 | `/auth/signup`, `/auth/login`, `/auth/me` | `/me`만 JWT |
+| 튜터 챗 | `/chat/sessions`, `.../messages`, `.../stream` | JWT |
+| 학습 관리 | `/learning/goals`, `schedules`, `dashboard`, `feedback`, `lesson-progress` | JWT |
+| 문서 업로드 | `/admin/documents` | 관리자 키 |
+| 콘텐츠 관리 | `/admin/generations`, `/admin/lessons/{id}/versions`, `/webhooks/content-updated` | 관리자 키 |
+
+→ [전체 엔드포인트와 응답 형식](docs/API.md)
+
+## 문서
+
+| 주제 | 문서 |
+|---|---|
+| 엔드포인트, 인증, 스트리밍 이벤트 | [API 문서](docs/API.md) |
+| 데이터 준비, DB, 임베딩, LLM 한도, 튜터 설정, 추적 | [운영 안내](docs/OPERATIONS.md) |
+| 임베딩 모델 4종 비교 | [임베딩 비교 결과](EMBEDDING_MODEL_COMPARISON.md) |
+| 화면 실행, 라우트, 성능 개선 | [프론트엔드 저장소](https://github.com/samkkkkkkk/learnsphere-frontend) |
+
+<details>
+<summary>디렉터리 구조</summary>
 
 ```
 learnsphere-api/
 ├── app/
-│   ├── main.py           # 앱 진입점 (라우터 등록, CORS, 웹훅)
-│   ├── api/              # API 라우터 (lesson, admin, auth, chat, learning, documents)
-│   ├── agents/           # LangGraph RAG 튜터(retrieve → generate) · AI 피드백 에이전트
-│   ├── core/             # DB 연결, 관리자 키·학습자 JWT 인증, 레벨 매핑
-│   ├── crud/             # DB 조회 로직 (레슨 세대/버전, 유저, 대화, 학습, 문서, 콘텐츠)
-│   ├── models/           # SQLAlchemy ORM 모델
-│   ├── schemas/          # Pydantic 스키마 (lesson, auth, chat, learning)
-│   ├── services/         # 콘텐츠 생성·문서 인덱싱 파이프라인 (Qdrant, LLM, 임베딩)
-│   └── scripts/          # 시딩·이관·enrichment 스크립트
-├── alembic/              # DB 스키마 마이그레이션
-├── tests/                # pytest 테스트
-├── index_data.py         # Qdrant 인덱싱 스크립트 (독립 실행)
+│   ├── main.py           # 앱 진입점 (라우터, CORS, 웹훅)
+│   ├── api/              # 라우터 (lesson, admin, auth, chat, learning, documents)
+│   ├── agents/           # LangGraph RAG 튜터, AI 피드백
+│   ├── core/             # DB 연결, 인증, LLM 접속 설정, 레벨 분류
+│   ├── crud/             # 레슨 세대·버전, 출처 연결, 대화, 학습 기록
+│   ├── models/           # SQLAlchemy 모델
+│   ├── schemas/          # Pydantic 스키마
+│   ├── services/         # 레슨 생성, 문서 인덱싱, 검색, 임베딩
+│   └── scripts/          # 시딩, 레슨 가져오기, 임베딩 비교
+├── alembic/              # DB 마이그레이션
+├── assets/               # README 이미지
+├── docs/                 # API 문서, 운영 안내, 구성도
+├── evaluations/          # 평가셋과 임베딩 비교 결과
+├── tests/
+├── docker-compose.yml    # PostgreSQL 16, Qdrant
+├── index_data.py         # React 문서 인덱싱
 └── validated_json_server.py  # 검증된 레슨 전용 별도 서버 (포트 8001)
 ```
 
-생성된 레슨은 PostgreSQL `lessons`/`lesson_versions` 테이블에 세대(generation) 단위로 저장됩니다. (과거 파일 저장소 `../generated_content/`는 아카이브로만 보존)
+</details>
 
