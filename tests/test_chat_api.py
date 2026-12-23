@@ -15,6 +15,11 @@ from app.core.auth import create_access_token
 from app.crud import crud_lessons, crud_users
 
 
+# 튜터가 돌려주는 출처와, 연결되는 레슨이 없을 때 API가 내보내는 모양
+STATE_SOURCE = {"title": "State", "source": "src/content/learn/state.md"}
+UNLINKED_STATE = {"title": "State", "lesson_id": None, "level": None}
+
+
 def seed_lesson(db, title="조건부 렌더링", level="초급"):
     """활성 버전을 가진 레슨 하나를 만든다."""
     generation = crud_lessons.create_generation(db, source="import")
@@ -42,7 +47,7 @@ def fake_tutor(monkeypatch):
             "history": list(history),
             "lesson_context": lesson_context,
         })
-        return "useState는 React의 상태 관리 훅입니다.", ["State"]
+        return "useState는 React의 상태 관리 훅입니다.", [STATE_SOURCE]
 
     monkeypatch.setattr(tutor_agent, "run_tutor", _fake_run_tutor)
     return calls
@@ -127,7 +132,7 @@ def test_send_message_returns_answer_and_sources(client, auth_headers, session_i
     assert response.status_code == 200
     body = response.json()
     assert body["answer"] == "useState는 React의 상태 관리 훅입니다."
-    assert body["sources"] == ["State"]
+    assert body["sources"] == [UNLINKED_STATE]
 
 
 def test_send_message_persists_user_and_assistant(client, auth_headers, session_id,
@@ -139,7 +144,7 @@ def test_send_message_persists_user_and_assistant(client, auth_headers, session_
 
     assert [m["role"] for m in messages] == ["user", "assistant"]
     assert messages[0]["content"] == "useState가 뭐야?"
-    assert messages[1]["sources"] == ["State"]
+    assert messages[1]["sources"] == [UNLINKED_STATE]
 
 
 def test_history_loaded_from_db(client, auth_headers, session_id, fake_tutor):
@@ -227,7 +232,7 @@ def fake_stream(monkeypatch):
         })
         for token in TOKENS:
             yield {"type": "token", "content": token}
-        yield {"type": "sources", "sources": ["State"]}
+        yield {"type": "sources", "sources": [STATE_SOURCE]}
 
     monkeypatch.setattr(tutor_agent, "astream_tutor", _fake_astream)
     return calls
@@ -263,7 +268,7 @@ def test_stream_ends_with_done_event(client, auth_headers, session_id, fake_stre
     with stream(client, auth_headers, session_id) as response:
         events = read_events(response)
 
-    assert events[-1] == {"type": "done", "sources": ["State"]}
+    assert events[-1] == {"type": "done", "sources": [UNLINKED_STATE]}
 
 
 def test_stream_saves_user_message_before_streaming(client, auth_headers, session_id,
@@ -285,7 +290,7 @@ def test_stream_saves_assistant_message_on_completion(client, auth_headers, sess
     messages = stored_messages(client, auth_headers, session_id)
     assert [m["role"] for m in messages] == ["user", "assistant"]
     assert messages[1]["content"] == "".join(TOKENS)
-    assert messages[1]["sources"] == ["State"]
+    assert messages[1]["sources"] == [UNLINKED_STATE]
 
 
 def test_stream_saves_partial_on_early_close(client, db_session, auth_user,
@@ -375,3 +380,54 @@ def test_stream_other_users_session_returns_403(client, db_session, session_id,
 
     with stream(client, other_headers, session_id) as response:
         assert response.status_code == 403
+
+
+# --- 출처 → 레슨 연결 ---
+
+# seed_lesson의 레슨(slug conditional-rendering)과 원문 파일명이 같은 출처
+LESSON_SOURCE = {"title": "Conditional Rendering",
+                 "source": "src/content/learn/conditional-rendering.md"}
+
+
+def test_send_message_links_source_to_lesson(client, db_session, auth_headers,
+                                             session_id, monkeypatch):
+    lesson = seed_lesson(db_session)
+    monkeypatch.setattr(tutor_agent, "run_tutor",
+                        lambda *a, **kw: ("답변", [LESSON_SOURCE, STATE_SOURCE]))
+
+    body = send(client, auth_headers, session_id, "조건부 렌더링?").json()
+
+    linked = {"title": "Conditional Rendering", "lesson_id": lesson.id, "level": "초급"}
+    assert body["sources"] == [linked, UNLINKED_STATE]
+    # 저장된 메시지도 연결된 출처를 그대로 돌려준다
+    assert stored_messages(client, auth_headers, session_id)[1]["sources"] == [
+        linked, UNLINKED_STATE]
+
+
+def test_stream_done_event_links_source_to_lesson(client, db_session, auth_headers,
+                                                  session_id, monkeypatch):
+    lesson = seed_lesson(db_session)
+
+    async def _fake_astream(question, history=(), lesson_context=None):
+        yield {"type": "token", "content": "답변"}
+        yield {"type": "sources", "sources": [LESSON_SOURCE]}
+
+    monkeypatch.setattr(tutor_agent, "astream_tutor", _fake_astream)
+
+    with stream(client, auth_headers, session_id) as response:
+        events = read_events(response)
+
+    assert events[-1] == {"type": "done", "sources": [
+        {"title": "Conditional Rendering", "lesson_id": lesson.id, "level": "초급"}]}
+
+
+def test_legacy_title_only_sources_are_upgraded(client, db_session, auth_user,
+                                                auth_headers, session_id):
+    # 레슨 연결 이전 버전은 출처를 제목 문자열로만 저장했다
+    from app.crud import crud_chat
+    session = crud_chat.get_owned_session(db_session, session_id, auth_user.id)
+    crud_chat.add_message(db_session, session, "assistant", "예전 답변", ["State"])
+
+    messages = stored_messages(client, auth_headers, session_id)
+
+    assert messages[0]["sources"] == [UNLINKED_STATE]

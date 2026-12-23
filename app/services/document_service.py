@@ -18,7 +18,9 @@ from . import embedding_service, qdrant_service
 from ..core.database import SessionLocal
 from ..crud import crud_documents
 
-DOCS_COLLECTION = os.getenv("QDRANT_DOCS_COLLECTION", "uploaded-docs")
+# 기본값은 KURE-v3 임베딩(2048차원) 컬렉션. 차원이 다른 이전 컬렉션(uploaded-docs, 1536차원)과
+# 이름을 나눠, 남아 있는 옛 컬렉션에 새 벡터를 넣으려다 실패하는 일을 막는다.
+DOCS_COLLECTION = os.getenv("QDRANT_DOCS_COLLECTION", "uploaded-docs-kure-v3")
 
 SUPPORTED_EXTENSIONS = {"pdf", "md", "txt"}
 
@@ -168,15 +170,15 @@ def process_document(document_id: int, filename: str, file_type: str,
         ensure_docs_collection()
         chunk_count = upsert_document_points(document_id, title, filename, chunks)
         crud_documents.mark_completed(db, document_id, chunk_count)
-        print(f"✅ [Docs] '{filename}' 인덱싱 완료 ({chunk_count} 청크)")
+        print(f" [Docs] '{filename}' 인덱싱 완료 ({chunk_count} 청크)")
     except Exception as exc:
         db.rollback()
         try:
             delete_document_points(document_id)  # 부분 적재 정리 (멱등)
         except Exception as cleanup_exc:
-            print(f"⚠️ [Docs] 부분 포인트 정리 실패(무시): {cleanup_exc}")
+            print(f" [Docs] 부분 포인트 정리 실패(무시): {cleanup_exc}")
         crud_documents.mark_failed(db, document_id, error=str(exc))
-        print(f"❌ [Docs] '{filename}' 인덱싱 실패: {exc}")
+        print(f" [Docs] '{filename}' 인덱싱 실패: {exc}")
     finally:
         db.close()
 

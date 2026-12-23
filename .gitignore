@@ -177,3 +177,5 @@ pyrightconfig.json
 # End of https://www.toptal.com/developers/gitignore/api/python
 
 .idea/
+# 임베딩 비교 스크립트의 문서 벡터 캐시 (재생성 가능, 모델당 수 MB)
+evaluations/embedding/cache/

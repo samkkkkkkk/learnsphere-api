@@ -192,3 +192,56 @@ def test_lesson_index_grouping_and_order(db_session):
 
 def test_lesson_detail_not_found(db_session):
     assert crud.get_lesson_detail(db_session, 9999) is None
+
+
+# --- 튜터 출처 → 레슨 연결 ---
+
+def test_resolve_source_lessons_matches_topic(db_session):
+    seed_generation(db_session, [("고급", "You Might Not Need An Effect", "Effect 없이")])
+    lesson = db_session.query(Lesson).one()
+
+    resolved = crud.resolve_source_lessons(db_session, [
+        {"title": "You Might Not Need An Effect", "source": ""},
+    ])
+
+    assert resolved == [{"title": "You Might Not Need An Effect",
+                         "lesson_id": lesson.id, "level": "고급"}]
+
+
+def test_resolve_source_lessons_falls_back_to_learn_slug(db_session):
+    # 파일 import 레슨: topic은 번역 제목, slug는 원문 파일명
+    generation = crud.create_generation(db_session, source="import")
+    lesson = crud.upsert_lesson(db_session, "초급", "conditional-rendering", "조건부 렌더링")
+    crud.insert_version(db_session, lesson, generation.id, make_content(), position=1)
+    db_session.commit()
+    crud.finalize_generation(db_session, generation.id)
+
+    resolved = crud.resolve_source_lessons(db_session, [
+        # 윈도우에서 만든 데이터는 경로 구분자가 역슬래시다
+        {"title": "Conditional Rendering",
+         "source": "src\\content\\learn\\conditional-rendering.md"},
+        # 레퍼런스 문서는 파일명이 같아도 레슨이 아니다
+        {"title": "Some API", "source": "src/content/reference/react/conditional-rendering.md"},
+        {"title": "Unknown", "source": "src/content/learn/unknown.md"},
+    ])
+
+    assert resolved == [
+        {"title": "Conditional Rendering", "lesson_id": lesson.id, "level": "초급"},
+        {"title": "Some API", "lesson_id": None, "level": None},
+        {"title": "Unknown", "lesson_id": None, "level": None},
+    ]
+
+
+def test_resolve_source_lessons_skips_archived(db_session):
+    seed_generation(db_session, [("초급", "Keep Me", "Keep"), ("초급", "Drop Me", "Drop")])
+    seed_generation(db_session, [("초급", "Keep Me", "Keep V2")])  # Drop Me → archived
+
+    resolved = crud.resolve_source_lessons(db_session, [
+        {"title": "Drop Me", "source": ""},
+    ])
+
+    assert resolved == [{"title": "Drop Me", "lesson_id": None, "level": None}]
+
+
+def test_resolve_source_lessons_empty(db_session):
+    assert crud.resolve_source_lessons(db_session, []) == []

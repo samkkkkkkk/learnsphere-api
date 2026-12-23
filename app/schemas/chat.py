@@ -6,7 +6,7 @@
 from datetime import datetime
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ChatTurn(BaseModel):
@@ -33,15 +33,30 @@ class SessionOut(BaseModel):
         from_attributes = True
 
 
+class SourceRef(BaseModel):
+    """답변 근거 문서 하나. 볼 수 있는 레슨과 연결되면 lesson_id/level이 채워진다."""
+    title: str
+    lesson_id: Optional[int] = None
+    level: Optional[str] = None
+
+
 class MessageOut(BaseModel):
     id: int
     role: str
     content: str
-    sources: Optional[List[str]] = None
+    sources: Optional[List[SourceRef]] = None
     created_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
+
+    @field_validator("sources", mode="before")
+    @classmethod
+    def _upgrade_legacy_sources(cls, value):
+        # 레슨 연결 이전에 저장된 메시지는 출처를 제목 문자열로만 갖고 있다
+        if value is None:
+            return None
+        return [{"title": item} if isinstance(item, str) else item for item in value]
 
 
 # --- 메시지 전송 ---
@@ -52,4 +67,4 @@ class MessageRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     answer: str
-    sources: List[str] = Field(default_factory=list, description="답변 근거 문서 제목")
+    sources: List[SourceRef] = Field(default_factory=list, description="답변 근거 문서")

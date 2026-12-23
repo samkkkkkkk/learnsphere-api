@@ -6,17 +6,19 @@ retrieve → generate 2노드 선형 그래프. 검색된 React 문서를 근거
 대화 이력은 checkpointer 없이 호출자가 주입한다. Phase 9에서 DB가 이력의
 주인이 되므로, 그래프가 별도 저장소를 갖지 않는 편이 단순하다.
 """
-import os
 from typing import AsyncIterator, Dict, List, Optional, Sequence, Tuple, TypedDict
 
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 
+from ..core import llm
+from ..core.taxonomy import LEVEL_TO_SUBCATEGORIES
 from ..schemas.chat import ChatTurn
 from ..services import qdrant_service
 
-CHAT_MODEL = os.getenv("CHAT_MODEL", "gpt-4o-mini")
+# 답변 + 추론 토큰 상한. gpt-oss는 추론 토큰도 이 한도에 포함된다.
+MAX_COMPLETION_TOKENS = 4096
 
 # LLM에 실어 보낼 이전 대화 최대 개수. 토큰 비용과 응답 지연을 억제한다.
 MAX_HISTORY_TURNS = 10
@@ -24,12 +26,28 @@ MAX_HISTORY_TURNS = 10
 # 질문 하나당 가져올 문서 조각 수.
 TOP_K = 4
 
+# 같은 문서에서 가져올 조각 수 상한. 긴 문서 하나가 TOP_K를 독점하면 "A와 B의 차이"처럼
+# 문서 두 개가 필요한 질문에서 한쪽 근거가 빠진다.
+# 측정: app/scripts/evaluate_retrieval_diversity.py
+MAX_CHUNKS_PER_SOURCE = 2
+
 SYSTEM_PROMPT = (
     "당신은 React를 가르치는 한국어 튜터입니다.\n"
     "아래 '참고 문서'를 근거로 학습자의 질문에 정확하고 이해하기 쉽게 답하세요.\n"
     "참고 문서에 없는 내용은 지어내지 말고, 모르면 모른다고 말하세요.\n"
+    "답변에 참고 문서의 제목을 쓰거나 '~문서에서는'처럼 출처를 언급하지 마세요. "
+    "출처는 화면에 따로 표시됩니다.\n"
+    "참고 문서의 레벨이 현재 레슨보다 높으면 학습자가 그 개념을 아직 모를 수 있습니다. "
+    "그 개념을 쓸 때는 이미 안다고 가정하지 말고 한두 문장으로 풀어서 설명하세요.\n"
     "코드를 보여줄 때는 마크다운 코드 블록을 사용하세요."
 )
+
+# 검색 문서의 sub_category → 학습 레벨. 참고 문서 라벨에 레벨을 붙이는 데 쓴다.
+_SUBCATEGORY_TO_LEVEL = {
+    sub_category: level
+    for level, sub_categories in LEVEL_TO_SUBCATEGORIES.items()
+    for sub_category in sub_categories
+}
 
 
 class TutorError(Exception):
@@ -44,15 +62,21 @@ class TutorState(TypedDict, total=False):
     answer: str
 
 
-_llm: ChatOpenAI | None = None
+_llm: BaseChatModel | None = None
 
 
-def _get_llm() -> ChatOpenAI:
+def _get_llm() -> BaseChatModel:
     """LLM 클라이언트를 지연 생성한다 (import 시점에 키를 요구하지 않도록)."""
     global _llm
     if _llm is None:
-        _llm = ChatOpenAI(model=CHAT_MODEL)
+        _llm = llm.create_chat_model(max_tokens=MAX_COMPLETION_TOKENS)
     return _llm
+
+
+def _doc_label(doc: Dict) -> str:
+    """참고 문서 블록의 라벨. 학습 코스 문서면 레슨 컨텍스트와 같은 형식으로 레벨을 붙인다."""
+    level = _SUBCATEGORY_TO_LEVEL.get(doc.get("sub_category", ""))
+    return f"{doc['title']} (레벨: {level})" if level else doc["title"]
 
 
 def _build_context(state: TutorState) -> str:
@@ -67,7 +91,7 @@ def _build_context(state: TutorState) -> str:
         blocks.append(f"[현재 학습 중인 레슨]\n{lesson_context}")
 
     for doc in state.get("retrieved") or []:
-        blocks.append(f"[{doc['title']}]\n{doc['text']}")
+        blocks.append(f"[{_doc_label(doc)}]\n{doc['text']}")
 
     if not blocks:
         return "(참고 문서를 찾지 못했습니다. 일반적인 React 지식으로 답하되, 불확실하면 그렇다고 밝히세요.)"
@@ -94,20 +118,21 @@ def build_messages(state: TutorState) -> List[BaseMessage]:
 
 def retrieve(state: TutorState) -> TutorState:
     """질문과 가까운 문서 조각을 검색한다."""
-    docs = qdrant_service.search_similar(state["question"], top_k=TOP_K)
+    docs = qdrant_service.search_similar(
+        state["question"], top_k=TOP_K, max_per_source=MAX_CHUNKS_PER_SOURCE)
     return {"retrieved": docs}
 
 
 def generate(state: TutorState) -> TutorState:
     """참고 문서를 근거로 답변을 생성한다."""
     try:
-        response = _get_llm().invoke(build_messages(state))
+        response = llm.invoke_chat(_get_llm(), build_messages(state))
     except Exception as e:
         raise TutorError(f"LLM 호출 중 오류: {e}") from e
 
     content = response.content
     if not content:
-        raise TutorError("LLM 응답이 비어있습니다.")
+        raise TutorError(f"LLM 응답이 비어있습니다 ({llm.describe_response(response)}).")
     return {"answer": content}
 
 
@@ -132,13 +157,18 @@ def _get_graph():
     return _graph
 
 
-def _extract_sources(retrieved: Optional[Sequence[Dict]]) -> List[str]:
-    """검색 결과에서 중복 없는 문서 제목 목록을 뽑는다."""
-    sources: List[str] = []
+def _extract_sources(retrieved: Optional[Sequence[Dict]]) -> List[Dict]:
+    """검색 결과에서 문서마다 출처 하나({'title', 'source'})를 뽑는다.
+
+    원문 경로(source)는 API 레이어가 출처를 레슨에 연결할 때 쓴다.
+    """
+    sources: List[Dict] = []
+    seen_titles = set()
     for doc in retrieved or []:
         title = doc.get("title")
-        if title and title not in sources:
-            sources.append(title)
+        if title and title not in seen_titles:
+            seen_titles.add(title)
+            sources.append({"title": title, "source": doc.get("source", "")})
     return sources
 
 
@@ -152,8 +182,8 @@ def _graph_input(question: str, history: Sequence[ChatTurn],
 
 
 def run_tutor(question: str, history: Sequence[ChatTurn] = (),
-              lesson_context: Optional[str] = None) -> Tuple[str, List[str]]:
-    """질문에 대한 답변과 근거 문서 제목 목록을 반환한다."""
+              lesson_context: Optional[str] = None) -> Tuple[str, List[Dict]]:
+    """질문에 대한 답변과 근거 문서 출처({'title', 'source'}) 목록을 반환한다."""
     result = _get_graph().invoke(_graph_input(question, history, lesson_context))
 
     return result["answer"], _extract_sources(result.get("retrieved"))

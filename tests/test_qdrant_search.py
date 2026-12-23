@@ -78,8 +78,9 @@ def test_search_similar_sorted_by_score_desc(search_client):
 def test_search_similar_result_shape(search_client):
     results = qdrant_service.search_similar("useState 알려줘", top_k=1)
 
-    assert set(results[0]) == {"text", "title", "source", "score"}
+    assert set(results[0]) == {"text", "title", "source", "sub_category", "score"}
     assert results[0]["source"] == "/learn/usestate"
+    assert results[0]["sub_category"] == BEGINNER_SUB
 
 
 def test_search_similar_filters_by_level(search_client):
@@ -115,3 +116,53 @@ def test_search_similar_returns_empty_on_error(monkeypatch):
     monkeypatch.setattr(embedding_service, "embed_query", _boom)
 
     assert qdrant_service.search_similar("질문") == []
+
+
+# --- 문서당 조각 상한 ---
+
+@pytest.fixture()
+def crowded_client(search_client):
+    """긴 문서 하나(long)의 조각 4개가 가장 가깝고, 다른 문서 둘이 그 뒤를 잇는 상황."""
+    chunks = [("long", 0.0), ("long", 0.1), ("long", 0.2), ("long", 0.3),
+              ("second", 0.6), ("third", 0.9)]
+    search_client.delete(TEST_COLLECTION, points_selector=[1, 2, 3])
+    search_client.upsert(
+        collection_name=TEST_COLLECTION,
+        points=[qmodels.PointStruct(
+            id=10 + i, vector=[1.0, offset, 0.0, 0.0],
+            payload={"text": f"{name} {i}", "title": name, "source": f"/learn/{name}",
+                     "sub_category": BEGINNER_SUB})
+            for i, (name, offset) in enumerate(chunks)],
+    )
+    return search_client
+
+
+def test_search_similar_without_cap_lets_one_source_fill_top_k(crowded_client):
+    results = qdrant_service.search_similar("질문", top_k=4)
+
+    assert [r["title"] for r in results] == ["long"] * 4
+
+
+def test_search_similar_caps_chunks_per_source(crowded_client):
+    """상한을 넘는 조각은 빠지고, 밀려났던 다른 문서가 들어온다. 점수순은 유지된다."""
+    results = qdrant_service.search_similar("질문", top_k=4, max_per_source=2)
+
+    assert [r["text"] for r in results] == ["long 0", "long 1", "second 4", "third 5"]
+    scores = [r["score"] for r in results]
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_search_similar_cap_respects_top_k_and_level(crowded_client):
+    assert len(qdrant_service.search_similar("질문", top_k=3, max_per_source=2)) == 3
+    assert qdrant_service.search_similar(
+        "질문", top_k=4, level="고급", max_per_source=2) == []
+
+
+def test_search_similar_cap_fetches_more_when_one_source_fills_first_batch(
+        crowded_client, monkeypatch):
+    """첫 묶음이 한 문서로 가득 차도, 더 받아 와서 top_k를 채운다."""
+    monkeypatch.setattr(qdrant_service, "CAP_OVERFETCH", 1)
+
+    results = qdrant_service.search_similar("질문", top_k=3, max_per_source=1)
+
+    assert [r["title"] for r in results] == ["long", "second", "third"]

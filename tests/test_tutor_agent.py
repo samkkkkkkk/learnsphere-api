@@ -8,6 +8,7 @@ import asyncio
 import pytest
 
 from app.agents import tutor_agent
+from app.core.taxonomy import LEVEL_TO_SUBCATEGORIES
 from app.schemas.chat import ChatTurn
 from app.services import qdrant_service
 
@@ -31,9 +32,10 @@ def spy(monkeypatch):
     """검색/LLM 호출 순서와 인자를 기록한다."""
     record = {"order": [], "messages": None, "search_args": None}
 
-    def _fake_search(query, top_k=5, level=None):
+    def _fake_search(query, top_k=5, level=None, max_per_source=None):
         record["order"].append("retrieve")
-        record["search_args"] = {"query": query, "top_k": top_k, "level": level}
+        record["search_args"] = {"query": query, "top_k": top_k, "level": level,
+                                 "max_per_source": max_per_source}
         return SAMPLE_DOCS
 
     class _FakeLLM:
@@ -55,6 +57,14 @@ def test_tutor_calls_retrieve_before_generate(spy):
     assert spy["order"] == ["retrieve", "generate"]
 
 
+def test_tutor_limits_chunks_per_source(spy):
+    """긴 문서 하나가 검색 결과를 독점하지 않도록 문서당 상한을 넘긴다."""
+    tutor_agent.run_tutor("useMemo와 useCallback 차이는?")
+
+    assert spy["search_args"]["top_k"] == tutor_agent.TOP_K
+    assert spy["search_args"]["max_per_source"] == tutor_agent.MAX_CHUNKS_PER_SOURCE
+
+
 def test_tutor_injects_retrieved_docs_into_prompt(spy):
     tutor_agent.run_tutor("key prop은 왜 필요해?")
 
@@ -67,7 +77,8 @@ def test_tutor_returns_deduplicated_sources(spy):
     _, sources = tutor_agent.run_tutor("key prop은 왜 필요해?")
 
     # 같은 문서에서 두 조각이 나와도 제목은 한 번만
-    assert sources == ["리스트와 key", "State"]
+    assert sources == [{"title": "리스트와 key", "source": "/learn/rendering-lists"},
+                       {"title": "State", "source": "/learn/state"}]
 
 
 def test_tutor_answers_when_no_search_hit(monkeypatch):
@@ -113,6 +124,33 @@ def test_tutor_puts_lesson_context_before_retrieved_docs(spy):
 
     system_prompt = spy["messages"][0].content
     assert system_prompt.index("조건부 렌더링") < system_prompt.index("리스트와 key")
+
+
+def test_retrieved_doc_label_includes_level():
+    advanced_doc = {"text": "Effect 없이 이벤트 핸들러에서 처리합니다.",
+                    "title": "You Might Not Need An Effect",
+                    "sub_category": LEVEL_TO_SUBCATEGORIES["고급"][0]}
+    messages = tutor_agent.build_messages({
+        "question": "부모에게 값 전달하려면?", "history": [],
+        "retrieved": [advanced_doc],
+    })
+
+    assert "[You Might Not Need An Effect (레벨: 고급)]" in messages[0].content
+
+
+def test_retrieved_doc_label_without_level_for_non_course_doc():
+    # 레퍼런스 문서나 sub_category가 없는 문서는 레벨 없이 제목만 붙인다
+    reference_doc = {"text": "useState는 state 변수를 선언합니다.",
+                     "title": "useState", "sub_category": "React 핵심 API"}
+    messages = tutor_agent.build_messages({
+        "question": "useState가 뭐야?", "history": [],
+        "retrieved": [reference_doc, SAMPLE_DOCS[2]],
+    })
+
+    system_prompt = messages[0].content
+    assert "[useState]\n" in system_prompt
+    assert "[State]\n" in system_prompt
+    assert "레벨: " not in system_prompt.split("=== 참고 문서 ===")[1]
 
 
 def test_history_truncated_to_last_10():
@@ -188,7 +226,10 @@ def test_astream_yields_tokens_then_sources(monkeypatch):
         {"type": "token", "content": "key는 "},
         {"type": "token", "content": "식별자입니다."},
         # 같은 문서의 두 조각은 제목 하나로 합쳐진다
-        {"type": "sources", "sources": ["리스트와 key", "State"]},
+        {"type": "sources", "sources": [
+            {"title": "리스트와 key", "source": "/learn/rendering-lists"},
+            {"title": "State", "source": "/learn/state"},
+        ]},
     ]
 
 

@@ -11,20 +11,18 @@ load_dotenv()
 from app.services import embedding_service  # noqa: E402 — load_dotenv 이후에 import
 
 # --- 1. 설정 (환경 변수에서 Qdrant 정보 가져오기) ---
-QDRANT_URL = os.getenv("QDRANT_URL")
-QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
+# app/services/qdrant_service.py와 같은 규칙: 기본은 셀프호스팅 Qdrant, 키는 선택.
+QDRANT_URL = os.getenv("QDRANT_URL") or "http://localhost:6333"
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY") or None
 # 파이프라인(app/services/qdrant_service.py)이 읽는 컬렉션과 동일해야 합니다.
-# 기본값은 OpenAI 임베딩(1536차원) 신규 컬렉션 (구 react-docs-complete와 호환 불가).
-COLLECTION_NAME = os.getenv("QDRANT_COLLECTION", "react-docs-openai")
+# 기본값은 KURE-v3 임베딩(2048차원) 컬렉션 (이전 OpenAI·384차원 컬렉션과 호환 불가).
+COLLECTION_NAME = os.getenv("QDRANT_COLLECTION", "react-docs-kure-v3")
 
-# 청크 하나의 최대 토큰.
-# OpenAI 임베딩 한도(8192)보다 훨씬 작게 잡는다 — 검색은 top-4를 프롬프트에 싣기
+# 청크 하나의 최대 토큰 (tiktoken 기준).
+# 임베딩 모델 한도(8192)보다 훨씬 작게 잡는다 — 검색은 top-4를 프롬프트에 싣기
 # 때문에, 청크가 크면 답변 한 번의 토큰 비용이 그만큼 커진다.
+# 임베딩 모델 비교(EMBEDDING_MODEL_COMPARISON.md)도 이 청크로 했으므로 바꾸면 재평가가 필요하다.
 CHUNK_MAX_TOKENS = 2000
-
-# Qdrant URL 또는 API 키가 설정되지 않은 경우 오류를 발생시킵니다.
-if not QDRANT_URL or not QDRANT_API_KEY:
-    raise ValueError("QDRANT_URL과 QDRANT_API_KEY가 .env 파일에 설정되어야 합니다.")
 
 
 # --- 2. 데이터 로드 및 청킹 ---
@@ -75,14 +73,14 @@ for doc in data:
 print(f"총 {len(chunks)}개의 데이터 조각 생성 완료.")
 
 
-# --- 3. 임베딩 생성 (OpenAI API, 100개씩 배치) ---
+# --- 3. 임베딩 생성 (로컬 모델, Apple GPU 기준 전체 약 12분) ---
 print(f"임베딩 생성 중... (모델: {embedding_service.EMBEDDING_MODEL}, {len(chunks)}개)")
-vectors = embedding_service.embed_texts([chunk['text'] for chunk in chunks])
+vectors = embedding_service.embed_texts([chunk['text'] for chunk in chunks], show_progress=True)
 print(f"임베딩 {len(vectors)}개 생성 완료.")
 
 
 # --- 4. Qdrant 클라이언트 초기화 및 컬렉션 생성 ---
-print(f"Qdrant Cloud에 연결 중: {QDRANT_URL}")
+print(f"Qdrant에 연결 중: {QDRANT_URL}")
 client = QdrantClient(
     url=QDRANT_URL,
     api_key=QDRANT_API_KEY,

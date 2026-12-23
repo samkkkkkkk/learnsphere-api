@@ -5,12 +5,13 @@
 학습 스냅샷(목표·일정·진도)은 crud_learning.build_feedback_snapshot이 만들고,
 이 모듈은 그것을 근거로 타입별 피드백을 생성하는 일만 한다.
 """
-import os
-
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 
-CHAT_MODEL = os.getenv("CHAT_MODEL", "gpt-4o-mini")
+from ..core import llm
+
+# 200~400자 답변 + 추론 토큰 상한
+MAX_COMPLETION_TOKENS = 2048
 
 SYSTEM_PROMPT = (
     "당신은 학습자를 돕는 한국어 학습 코치입니다.\n"
@@ -46,14 +47,14 @@ class FeedbackError(Exception):
     """피드백 생성 실패. API 레이어가 502로 변환한다."""
 
 
-_llm: ChatOpenAI | None = None
+_llm: BaseChatModel | None = None
 
 
-def _get_llm() -> ChatOpenAI:
+def _get_llm() -> BaseChatModel:
     """LLM 클라이언트를 지연 생성한다 (import 시점에 키를 요구하지 않도록)."""
     global _llm
     if _llm is None:
-        _llm = ChatOpenAI(model=CHAT_MODEL)
+        _llm = llm.create_chat_model(max_tokens=MAX_COMPLETION_TOKENS)
     return _llm
 
 
@@ -70,11 +71,11 @@ def run_feedback(feedback_type: str, snapshot: str) -> str:
     ]
 
     try:
-        response = _get_llm().invoke(messages)
+        response = llm.invoke_chat(_get_llm(), messages)
     except Exception as e:
         raise FeedbackError(f"피드백 생성 실패: {e}") from e
 
     content = response.content
     if not isinstance(content, str) or not content.strip():
-        raise FeedbackError("LLM이 빈 응답을 반환했습니다.")
+        raise FeedbackError(f"LLM이 빈 응답을 반환했습니다 ({llm.describe_response(response)}).")
     return content

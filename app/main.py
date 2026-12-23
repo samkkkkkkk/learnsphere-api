@@ -1,5 +1,9 @@
 # backend/app/main.py
 
+import asyncio
+import os
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Depends, BackgroundTasks, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
@@ -10,14 +14,25 @@ from .core.security import verify_admin_key
 from .models import models
 from .schemas import schemas
 from .crud import crud_content
-from .services import content_pipeline_service
+from .services import content_pipeline_service, embedding_service
 
 # --- API 라우터 임포트 ---
 from .api import lesson_api, admin_api, chat_api, auth_api, learning_api, documents_api
 
 # 데이터베이스 스키마는 alembic으로 관리한다. 서버 기동 전 `uv run alembic upgrade head` 실행.
 
-app = FastAPI(title="React Learning Platform API")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # 임베딩 모델(KURE-v3, 약 2.6GB)을 기동 시 미리 올려 첫 질문이 느려지지 않게 한다.
+    # 로드에 실패하면(모델 이름 오류 등) 검색이 조용히 빈 결과를 내므로 기동을 멈춘다.
+    # 테스트처럼 모델이 필요 없을 때는 EMBEDDING_PRELOAD=false로 끈다.
+    if os.getenv("EMBEDDING_PRELOAD", "true").lower() not in ("0", "false", "no"):
+        await asyncio.to_thread(embedding_service.warmup)
+    yield
+
+
+app = FastAPI(title="React Learning Platform API", lifespan=lifespan)
 
 # --- (추가) CORS 미들웨어 설정 ---
 # 프론트엔드 주소에서의 요청을 허용합니다.
