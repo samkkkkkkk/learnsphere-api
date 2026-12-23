@@ -12,7 +12,7 @@
 <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
 <img src="https://img.shields.io/badge/Qdrant-1.18-DC244C?style=flat-square&logo=qdrant&logoColor=white" alt="Qdrant 1.18" />
 
-[측정 결과](#측정-결과) · [빠른 시작](#빠른-시작) · [화면](#화면) · [동작 방식](#동작-방식) · [설계 결정](#설계-결정) · [문서](#문서) · [프론트엔드 저장소](https://github.com/samkkkkkkk/learnsphere-frontend)
+[측정 결과](#측정-결과) · [빠른 시작](#빠른-시작) · [화면](#화면) · [동작 방식](#동작-방식) · [설계 결정](#설계-결정) · [문서](#문서) · [튜터 토큰 개선 기록](docs/TUTOR_TOKEN_REDUCTION.md) · [프론트엔드 저장소](https://github.com/samkkkkkkk/learnsphere-frontend)
 
 <img src="assets/tutor-demo.gif" width="900" alt="조건부 렌더링 레슨에서 질문하면 튜터가 출처와 함께 답하고, 출처를 누르면 리스트 렌더링 레슨이 열리는 화면" />
 
@@ -87,13 +87,21 @@ uv run python -m app.scripts.import_lessons_from_files --content-dir <폴더 경
 
 ## 화면
 
-| 레슨 | 퀴즈 |
-| :---: | :---: |
-| ![레슨 목록과 본문, 코드 예시](assets/lesson.png) | ![정답을 확인하고 스스로 채점하는 퀴즈](assets/quiz.png) |
+**레슨**
 
-| 진도 현황 | AI 학습 피드백 |
-| :---: | :---: |
-| ![주간 학습 패턴과 목표별 진도](assets/progress.png) | ![학습 기록을 분석한 진도 리포트](assets/feedback.png) |
+![레슨 목록과 본문, 코드 예시](assets/lesson.png)
+
+**퀴즈**
+
+![정답을 확인하고 스스로 채점하는 퀴즈](assets/quiz.png)
+
+**진도 현황**
+
+![주간 학습 패턴과 목표별 진도](assets/progress.png)
+
+**AI 학습 피드백**
+
+![학습 기록을 분석한 진도 리포트](assets/feedback.png)
 
 ### 주요 기능
 
@@ -197,6 +205,21 @@ uv run python -m app.scripts.import_lessons_from_files --content-dir <폴더 경
 - **결정**: B를 선택했습니다. D는 검색이 크게 좋아졌지만 맞힌 문항은 B보다 1개 많았고, 토큰은 2배 넘게 썼습니다. 
 - **배운 점**: 정답 문서를 찾아도 답변이 나빠질 수 있습니다. "여기 나온 예제 더 쉽게 설명해줘"라는 질문에 C와 D는 레슨의 예제 대신 검색된 문서의 다른 예제를 설명했습니다.
 
+<details>
+<summary>"어려워"라는 질문 하나의 개선 전후 (Langfuse 기록)</summary>
+
+<br />
+
+<a href="assets/tutor-token-before-after.png"><img src="assets/tutor-token-before-after.png" alt="Langfuse에 기록된 구성별 토큰 추정치. 개선 전에는 문서 4,640토큰을 포함해 5,869토큰, 개선 후에는 문서가 0토큰이 되어 1,169토큰" /></a>
+
+- **개선 전**: 질문과 관련 없는 문서 4개(유사도 0.07~0.11)가 요청의 79%를 차지했습니다.
+- **개선 후**: 유사도 0.2 미만인 문서를 빼고 레슨과 이전 대화만 보냅니다.
+- **실제 입력**: 6,135 → 1,169토큰입니다. 화면의 숫자는 보내기 전에 계산한 추정치입니다. 이 질문은 81% 줄었고, 30문항 평균으로는 62% 줄었습니다.
+
+</details>
+
+문제를 찾고 토큰을 줄인 전체 과정은 [튜터 토큰 개선 기록](docs/TUTOR_TOKEN_REDUCTION.md)에 있습니다.
+
 ---
 
 ## API와 테스트
@@ -219,6 +242,7 @@ uv run python -m app.scripts.import_lessons_from_files --content-dir <폴더 경
 | 엔드포인트, 인증, 스트리밍 이벤트 | [API 문서](docs/API.md) |
 | 데이터 준비, DB, 임베딩, LLM 한도, 튜터 설정, 추적 | [운영 안내](docs/OPERATIONS.md) |
 | 임베딩 모델 4종 비교 | [임베딩 비교 결과](EMBEDDING_MODEL_COMPARISON.md) |
+| 튜터 입력 토큰을 줄인 과정 | [튜터 토큰 개선 기록](docs/TUTOR_TOKEN_REDUCTION.md) |
 | 화면 실행, 라우트, 성능 개선 | [프론트엔드 저장소](https://github.com/samkkkkkkk/learnsphere-frontend) |
 
 <details>
