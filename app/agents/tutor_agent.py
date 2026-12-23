@@ -10,6 +10,7 @@ from ..core import llm, tracing
 from ..core.taxonomy import LEVEL_TO_SUBCATEGORIES
 from ..schemas.chat import ChatTurn
 from ..services import qdrant_service
+from . import tutor_query
 
 # 답변 + 추론 토큰 상한. gpt-oss는 추론 토큰도 이 한도에 포함된다.
 MAX_COMPLETION_TOKENS = 4096
@@ -96,6 +97,9 @@ class TutorState(TypedDict, total=False):
     question: str
     history: List[ChatTurn]
     lesson_context: Optional[str]
+    needs_search: bool
+    search_query: str
+    rewrite_failed: bool
     retrieved: List[Dict]
     token_estimate: Dict[str, int]
     excluded_documents: int
@@ -157,11 +161,40 @@ def build_messages(state: TutorState) -> List[BaseMessage]:
 
 # --- 노드 ---
 
-def retrieve(state: TutorState) -> TutorState:
-    """질문과 가까운 문서 조각을 검색한다. 예산을 켜면 후보를 더 가져와 budget 노드가 고른다."""
+def rewrite(state: TutorState) -> TutorState:
+    """검색할지와 검색어를 정한다 (tutor_query). 꺼져 있으면 아무것도 바꾸지 않는다."""
+    mode = tutor_query.query_mode()
+    if mode == "rule" and tutor_query.is_small_talk(state["question"]):
+        return {"needs_search": False}
+    if mode == "llm":
+        return tutor_query.rewrite_with_llm(
+            state["question"], state.get("history") or [],
+            tutor_query.lesson_title(state.get("lesson_context")))
+    return {}
+
+
+def _search(query: str) -> List[Dict]:
+    """예산을 켜면 후보를 더 가져와 budget 노드가 고른다."""
     top_k = int(budget_setting("TUTOR_BUDGET_CANDIDATES")) if budget_enabled() else TOP_K
-    docs = qdrant_service.search_similar(
-        state["question"], top_k=top_k, max_per_source=MAX_CHUNKS_PER_SOURCE)
+    return qdrant_service.search_similar(
+        query, top_k=top_k, max_per_source=MAX_CHUNKS_PER_SOURCE)
+
+
+def retrieve(state: TutorState) -> TutorState:
+    """질문과 가까운 문서 조각을 검색한다.
+
+    rewrite 노드가 검색이 필요 없다고 했으면 건너뛰고, 고친 검색어가 있으면 그것으로 검색한다.
+    규칙 방식(C)은 점수가 낮을 때 레슨 제목을 붙여 한 번 더 검색한다.
+    """
+    if state.get("needs_search") is False:
+        return {"retrieved": []}
+    docs = _search(state.get("search_query") or state["question"])
+    if tutor_query.query_mode() == "rule":
+        title = tutor_query.lesson_title(state.get("lesson_context"))
+        best = max((doc.get("score", 0) for doc in docs), default=0)
+        if title and best < tutor_query.research_score():
+            query = f"{title} {state['question']}"
+            return {"retrieved": _search(query), "search_query": query}
     return {"retrieved": docs}
 
 
@@ -300,13 +333,15 @@ def generate(state: TutorState) -> TutorState:
 
 
 def build_tutor_graph():
-    """retrieve → budget → measure → generate 선형 그래프를 만든다."""
+    """rewrite → retrieve → budget → measure → generate 선형 그래프를 만든다."""
     graph = StateGraph(TutorState)
+    graph.add_node("rewrite", rewrite)
     graph.add_node("retrieve", retrieve)
     graph.add_node("budget", budget)
     graph.add_node("measure", measure)
     graph.add_node("generate", generate)
-    graph.add_edge(START, "retrieve")
+    graph.add_edge(START, "rewrite")
+    graph.add_edge("rewrite", "retrieve")
     graph.add_edge("retrieve", "budget")
     graph.add_edge("budget", "measure")
     graph.add_edge("measure", "generate")
@@ -383,6 +418,10 @@ async def astream_tutor(question: str, history: Sequence[ChatTurn] = (),
             kind = event.get("event")
 
             if kind == "on_chat_model_stream":
+                # 답변 노드의 출력만 보낸다. 검색어 수정(rewrite)의 출력이 화면에 나오면 안 된다.
+                node = (event.get("metadata") or {}).get("langgraph_node")
+                if node not in (None, "generate"):
+                    continue
                 chunk = event.get("data", {}).get("chunk")
                 content = getattr(chunk, "content", "") or ""
                 if content:
