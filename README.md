@@ -120,14 +120,9 @@ uv run python -m app.scripts.import_lessons_from_files --content-dir <폴더 경
 
 </div>
 
-<details>
-<summary>백엔드 모듈 구조</summary>
-
-<br />
+백엔드 모듈 구조는 다음과 같습니다.
 
 <a href="docs/architecture.png"><img src="docs/architecture.png" alt="API 라우터가 튜터, 피드백, 레슨 생성, 문서 업로드 모듈을 거쳐 PostgreSQL, Qdrant, Gemini API로 이어지는 모듈 구조도" /></a>
-
-</details>
 
 ### 튜터가 답하는 과정
 
@@ -139,19 +134,13 @@ uv run python -m app.scripts.import_lessons_from_files --content-dir <폴더 경
 
 답변은 FastAPI를 거쳐 브라우저로 전달되고, 질문과 답변은 PostgreSQL에 저장됩니다.
 
-<details>
-<summary>저장 시점까지 포함한 상세 순서</summary>
-
-<br />
+저장 시점까지 포함한 상세 순서는 다음과 같습니다.
 
 <a href="docs/sequence.drawio.png"><img src="docs/sequence.drawio.png" alt="질문 전송부터 세션 확인, 질문 저장, 문서 검색, Gemini 답변 생성, SSE 스트리밍, 답변 저장, Langfuse 추적 전송까지 18단계를 나타낸 시퀀스 다이어그램" /></a>
-
 
 - **Context 구성(11번)**: 점수가 낮은 문서를 빼고 토큰 예산에 맞춥니다.
 - **답변 생성 실패**: `200 OK`를 이미 보낸 뒤이므로 상태 코드 대신 SSE `error` 이벤트로 알립니다.
 - **답변 저장(17번)**: 중간에 끊겨도 그때까지 받은 답변을 저장합니다.
-
-</details>
 
 ### 기술 스택
 
