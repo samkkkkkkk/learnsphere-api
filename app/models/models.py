@@ -53,6 +53,20 @@ class ChatMessage(Base):
     session = relationship("ChatSession", back_populates="messages")
 
 
+class LlmRequest(Base):
+    """학습자가 보낸 LLM 요청 한 건 (사용량 제한용).
+
+    대화를 지워도 사용량은 남아야 하므로 대화와 연결하지 않는다.
+    """
+    __tablename__ = 'llm_requests'
+    __table_args__ = (
+        Index('ix_llm_requests_user_created', 'user_id', 'created_at'),
+    )
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
+    created_at = Column(DateTime, nullable=False, index=True)
+
+
 class LearningGoal(Base):
     """학습자가 세운 학습 목표.
 

@@ -376,6 +376,8 @@ def calc_progress(detail: Dict[str, int]) -> float:
 
 # 스냅샷에 담을 최근 일정 기간 (토큰 절약)
 FEEDBACK_WINDOW_DAYS = 14
+# 스냅샷에 나열할 목표와 오늘 일정의 최대 개수. 목표가 수백 개여도 LLM 입력이 커지지 않게 한다.
+FEEDBACK_MAX_ROWS = 20
 
 
 def build_feedback_snapshot(db: Session, user_id: int, today: date) -> str:
@@ -385,7 +387,7 @@ def build_feedback_snapshot(db: Session, user_id: int, today: date) -> str:
     goals = list_goals(db, user_id)
     stats = get_goal_stats(db, user_id)
     lines.append(f"[학습 목표] 총 {len(goals)}개")
-    for goal in goals:
+    for goal in goals[:FEEDBACK_MAX_ROWS]:
         detail = stats.get(goal.id, {})
         progress = calc_progress(detail) if detail else 0.0
         parts = [
@@ -398,6 +400,8 @@ def build_feedback_snapshot(db: Session, user_id: int, today: date) -> str:
                 f"{goal.linked_level} 레슨 {detail.get('lesson_done', 0)}/"
                 f"{detail.get('lesson_total', 0)} 완료")
         lines.append(", ".join(parts))
+    if len(goals) > FEEDBACK_MAX_ROWS:
+        lines.append(f"- 이전 목표 {len(goals) - FEEDBACK_MAX_ROWS}개 생략")
 
     window_start = today - timedelta(days=FEEDBACK_WINDOW_DAYS)
     recent = list_schedules(db, user_id, window_start, today)
@@ -412,9 +416,11 @@ def build_feedback_snapshot(db: Session, user_id: int, today: date) -> str:
     today_rows = [row for row in list_schedules(db, user_id, today, today)]
     if today_rows:
         lines.append("[오늘 일정]")
-        for row in today_rows:
+        for row in today_rows[:FEEDBACK_MAX_ROWS]:
             state = "완료" if row.completed else "예정"
             lines.append(f"- {row.time} {row.content} ({row.duration_minutes}분, {state})")
+        if len(today_rows) > FEEDBACK_MAX_ROWS:
+            lines.append(f"- 나머지 일정 {len(today_rows) - FEEDBACK_MAX_ROWS}개 생략")
 
     dashboard = get_dashboard_stats(db, user_id, today)
     lines.append(

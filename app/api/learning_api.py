@@ -22,6 +22,7 @@ from ..schemas.learning import (
     LessonProgressOut, LessonProgressUpsert, ScheduleCreate, ScheduleOut,
     ScheduleUpdate,
 )
+from ..services import llm_usage_service
 
 router = APIRouter(prefix="/learning", tags=["Learning"])
 
@@ -153,7 +154,9 @@ def get_dashboard(db: Session = Depends(get_db),
 def request_feedback(request: FeedbackRequest, db: Session = Depends(get_db),
                      user: User = Depends(get_current_user)):
     """학습 현황을 근거로 타입별 AI 피드백을 생성한다 (마크다운)."""
+    llm_usage_service.reserve(db, user.id)
     snapshot = crud_learning.build_feedback_snapshot(db, user.id, date.today())
+    db.commit()  # 답변을 기다리는 동안 DB 연결을 붙잡지 않도록 돌려준다
 
     try:
         answer = feedback_agent.run_feedback(request.feedback_type, snapshot)

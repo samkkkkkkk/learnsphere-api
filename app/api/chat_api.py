@@ -19,6 +19,7 @@ from ..schemas.chat import (
     ChatResponse, ChatTurn, MessageOut, MessageRequest, SessionCreateRequest,
     SessionOut,
 )
+from ..services import llm_usage_service
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
@@ -110,6 +111,7 @@ def _prepare_turn(db: Session, session: ChatSession, message: str
                for stored in crud_chat.list_messages(db, session.id)]
 
     crud_chat.add_message(db, session, "user", message)
+    db.commit()  # 답변을 기다리는 동안 DB 연결을 붙잡지 않도록 돌려준다
 
     return history, lesson_context
 
@@ -126,12 +128,14 @@ def send_message(session_id: int, request: MessageRequest,
         raise HTTPException(status_code=422, detail="질문 내용을 입력해주세요.")
 
     session = _require_session(db, session_id, user)
+    user_id = user.id
+    llm_usage_service.reserve(db, user_id)  # 거절된 질문은 저장하지 않는다
     history, lesson_context = _prepare_turn(db, session, request.message)
 
     try:
         answer, sources = tutor_agent.run_tutor(
             request.message, history, lesson_context,
-            trace={"user_id": user.id, "session_id": session_id})
+            trace={"user_id": user_id, "session_id": session_id})
     except tutor_agent.TutorError as e:
         # 원인 예외 메시지는 서버 로그로만 남기고, 클라이언트에는 일반 문구를 준다.
         print(f"  > [Chat] 답변 생성 실패: {e}")
@@ -190,16 +194,18 @@ async def answer_stream(question: str, history: List[ChatTurn],
 
 
 @router.post("/sessions/{session_id}/stream")
-async def stream_message(session_id: int, request: MessageRequest,
-                         db: Session = Depends(get_db),
-                         user: User = Depends(get_current_user),
-                         session_scope=Depends(get_session_scope)):
+def stream_message(session_id: int, request: MessageRequest,
+                   db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user),
+                   session_scope=Depends(get_session_scope)):
     """질문에 대한 답변을 토큰 단위로 흘려보낸다 (Server-Sent Events).
 
     이벤트는 세 종류다.
       - `{"type":"token","content":"..."}` — 답변 조각
       - `{"type":"done","sources":[...]}` — 정상 종료
       - `{"type":"error","detail":"..."}` — 생성 실패 (연결은 정상 종료)
+
+    async def로 만들면 아래 DB 작업이 이벤트 루프를 막는다.
     """
     if not request.message.strip():
         raise HTTPException(status_code=422, detail="질문 내용을 입력해주세요.")
@@ -207,6 +213,7 @@ async def stream_message(session_id: int, request: MessageRequest,
     session = _require_session(db, session_id, user)
     # 스트림이 시작되면 요청 세션은 곧 닫히므로, 필요한 값은 지금 꺼내 둔다.
     user_id = user.id
+    llm_usage_service.reserve(db, user_id)  # 거절된 질문은 저장하지 않는다
 
     # 사용자 메시지는 스트림 시작 **전에** 저장한다 (클라이언트가 바로 끊어도 남도록)
     history, lesson_context = _prepare_turn(db, session, request.message)
