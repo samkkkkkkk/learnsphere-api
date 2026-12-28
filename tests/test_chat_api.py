@@ -360,6 +360,8 @@ def test_stream_sends_error_event_when_agent_fails(client, monkeypatch, auth_hea
 @pytest.mark.parametrize("kind, expected", [
     ("too_large", "새 대화를 시작하거나"),   # 기다려도 해결되지 않으므로 다시 시도하라고 하지 않는다
     ("rate_limited", "1분쯤 뒤에"),
+    ("overloaded", "AI 서버가 혼잡해"),
+    ("timeout", "너무 늦어져"),
     ("unknown", "잠시 후 다시 시도해주세요"),
 ])
 def test_stream_error_message_matches_cause(client, monkeypatch, auth_headers, session_id,
