@@ -98,6 +98,70 @@ def test_pipeline_total_failure_marks_failed_and_keeps_current(pipeline_db, monk
     assert [l["title"] for l in crud.get_lesson_index(pipeline_db)["초급"]] == ["V1"]
 
 
+def run_pipeline(db):
+    generation_id = crud.create_generation(db, source="pipeline").id
+    pipeline.run_full_content_generation(generation_id)
+    return crud.get_generation(db, generation_id)
+
+
+def test_qdrant_error_keeps_current_lessons(pipeline_db, monkeypatch):
+    """Qdrant가 꺼져 있으면 실패로 끝나야 한다 (예전에는 '토픽 0개'로 보고 레슨을 모두 숨겼다)."""
+    seed_previous_generation(pipeline_db, [("초급", "Stable", "V1")])
+
+    def refuse(**kwargs):
+        raise ConnectionError("Connection refused")
+
+    monkeypatch.setattr(pipeline.qdrant_service.qdrant_client, "scroll", refuse)
+    generation = run_pipeline(pipeline_db)
+
+    assert generation.status == "failed"
+    assert generation.failed_topics == [{"error": "Connection refused"}]
+    assert [l["title"] for l in crud.get_lesson_index(pipeline_db)["초급"]] == ["V1"]
+
+
+def test_no_topics_keeps_current_lessons(pipeline_db, monkeypatch):
+    """컬렉션이 비어 있는 경우. 조회는 성공하지만 만들 레슨이 없다."""
+    seed_previous_generation(pipeline_db, [("초급", "Stable", "V1")])
+    mock_qdrant(monkeypatch, {})
+
+    assert run_pipeline(pipeline_db).status == "failed"
+    assert [l["title"] for l in crud.get_lesson_index(pipeline_db)["초급"]] == ["V1"]
+
+
+def test_all_topics_failed_keeps_current_lessons_and_reasons(pipeline_db, monkeypatch):
+    seed_previous_generation(pipeline_db, [("초급", "Stable", "V1"), ("초급", "Other", "V1")])
+    mock_qdrant(monkeypatch, {"초급": {"Stable": "ctx"}})
+
+    def broken_llm(level, topic, ctx):
+        raise LessonGenerationError("LLM 연결 실패")
+
+    monkeypatch.setattr(pipeline.openai_service, "generate_lesson_with_llm", broken_llm)
+    generation = run_pipeline(pipeline_db)
+
+    assert generation.status == "failed"
+    assert generation.failed_topics[0] == {
+        "level": "초급", "topic": "Stable", "error": "LLM 연결 실패"}
+    assert len(crud.get_lesson_index(pipeline_db)["초급"]) == 2
+
+
+def test_error_midway_keeps_current_lessons(pipeline_db, monkeypatch):
+    """앞 레벨을 만든 뒤 다음 레벨 조회에서 실패해도 새 버전이 노출되지 않는다."""
+    seed_previous_generation(pipeline_db, [("초급", "Stable", "V1"), ("중급", "Mid", "V1")])
+
+    def contexts(level):
+        if level == "중급":
+            raise ConnectionError("Connection refused")
+        return {"Stable": "ctx"}
+
+    monkeypatch.setattr(pipeline.qdrant_service, "get_contexts_by_level", contexts)
+    monkeypatch.setattr(pipeline.openai_service, "generate_lesson_with_llm",
+                        lambda level, topic, ctx: make_content("V2", level))
+
+    assert run_pipeline(pipeline_db).status == "failed"
+    index = crud.get_lesson_index(pipeline_db)
+    assert [index[level][0]["title"] for level in ("초급", "중급")] == ["V1", "V1"]
+
+
 # --- API 트리거 ---
 
 ADMIN_HEADERS = {"X-Admin-API-Key": "test-admin-key"}
