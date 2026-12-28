@@ -24,8 +24,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
       POSTGRES_DB: ${POSTGRES_DB:-learnsphere_db}
     ports:
-      # 호스트포트:컨테이너포트 — 호스트에서 localhost:5432로 접속
-      - "${POSTGRES_PORT:-5432}:5432"
+      # 호스트에서 localhost:5432로 접속. 기본 비밀번호를 쓰는 로컬 개발용이므로
+      # 127.0.0.1에만 바인딩해 같은 네트워크의 다른 기기에서는 접근할 수 없게 한다.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
