@@ -18,6 +18,8 @@ DateType = date
 GoalCategory = Literal["programming", "design", "language", "business", "other"]
 # 목표에 연결할 수 있는 레슨 레벨
 LessonLevel = Literal["초급", "중급", "고급"]
+# 목표 설명. 프론트 constants/limits.ts와 같은 값이어야 한다
+Description = Annotated[str, Field(max_length=2000)]
 # "HH:MM" (00:00~23:59)
 TimeOfDay = Annotated[str, Field(
     pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$", description='"HH:MM"')]
@@ -29,7 +31,7 @@ class GoalCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     category: GoalCategory
     deadline: date
-    description: Optional[str] = None
+    description: Optional[Description] = None
     daily_study_time: int = Field(ge=15, le=480, description="일일 학습 시간(분)")
     linked_level: Optional[LessonLevel] = Field(
         default=None, description="지정 시 해당 레벨 레슨 완료가 진도에 합산")
@@ -44,7 +46,7 @@ class GoalUpdate(BaseModel):
     title: str = Field(default=None, min_length=1, max_length=255)
     category: GoalCategory = None
     deadline: date = None
-    description: Optional[str] = None
+    description: Optional[Description] = None
     daily_study_time: int = Field(default=None, ge=15, le=480)
     linked_level: Optional[LessonLevel] = None
 
@@ -166,7 +168,7 @@ class ImportGoal(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     category: GoalCategory
     deadline: date
-    description: Optional[str] = None
+    description: Optional[Description] = None
     daily_study_time: int = Field(ge=15, le=480)
 
 

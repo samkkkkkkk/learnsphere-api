@@ -23,6 +23,7 @@
 |---|---|
 | `401` | 인증 정보가 없거나 유효하지 않음 |
 | `403` | 본인 소유가 아니거나 없는 대화·목표·일정 |
+| `413` | 요청이 너무 큼 (일반 1MB, 문서 파일 20MB) |
 | `422` | 필수 입력값이 없거나 형식에 맞지 않음 |
 
 ---
@@ -136,7 +137,7 @@
 | POST | `/api/v1/chat/sessions/{session_id}/messages` | 질문 전송 (일반) | `200`, `502` 생성 실패 |
 | GET | `/api/v1/chat/sessions/{session_id}/messages` | 메시지 목록 | `200` |
 
-**요청: 질문 전송** (두 방식 공통)
+**요청: 질문 전송** (두 방식 공통, `message` 최대 2,000자)
 
 ```json
 { "message": "Effect는 언제 써?" }
@@ -189,7 +190,7 @@ data: {"type": "error", "detail": "오류 안내"}
 | PATCH | `/api/v1/learning/goals/{goal_id}` | 수정 (바꿀 필드만 전송) | `200` |
 | DELETE | `/api/v1/learning/goals/{goal_id}` | 목표와 일정 삭제 | `204` |
 
-**요청: 목표 생성**
+**요청: 목표 생성** (`description` 최대 2,000자)
 
 ```json
 {

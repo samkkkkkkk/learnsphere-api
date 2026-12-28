@@ -11,13 +11,14 @@ from sqlalchemy.orm import Session
 from typing import List
 from fastapi.middleware.cors import CORSMiddleware
 
+from .core.body_limit import MB, BodySizeLimitMiddleware
 from .core.database import get_db, session_scope
 from .core.llm import LLMConfigError
 from .core.security import check_secrets, verify_admin_key
 from .models import models
 from .schemas import schemas
 from .crud import crud_content, crud_documents, crud_lessons
-from .services import content_pipeline_service, embedding_service
+from .services import content_pipeline_service, document_service, embedding_service
 
 # --- API 라우터 임포트 ---
 from .api import lesson_api, admin_api, chat_api, auth_api, learning_api, documents_api
@@ -58,6 +59,13 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="React Learning Platform API", lifespan=lifespan)
+
+# 요청 크기 제한. 413에도 CORS 헤더가 붙도록 CORS 미들웨어보다 먼저 등록한다(나중에 등록한 것이 바깥쪽).
+# 문서 업로드는 파일 말고도 multipart 구분자가 붙으므로 파일 제한보다 1MB 크게 둔다.
+app.add_middleware(BodySizeLimitMiddleware, path_limits={
+    "/api/v1/admin/documents": (
+        document_service.MAX_FILE_SIZE + MB, document_service.FILE_TOO_LARGE_MESSAGE),
+})
 
 # --- (추가) CORS 미들웨어 설정 ---
 # 프론트엔드 주소에서의 요청을 허용합니다.
