@@ -111,6 +111,7 @@ def _prepare_turn(db: Session, session: ChatSession, message: str
                for stored in crud_chat.list_messages(db, session.id)]
 
     crud_chat.add_message(db, session, "user", message)
+    db.commit()  # 답변을 기다리는 동안 DB 연결을 붙잡지 않도록 돌려준다
 
     return history, lesson_context
 
@@ -193,16 +194,18 @@ async def answer_stream(question: str, history: List[ChatTurn],
 
 
 @router.post("/sessions/{session_id}/stream")
-async def stream_message(session_id: int, request: MessageRequest,
-                         db: Session = Depends(get_db),
-                         user: User = Depends(get_current_user),
-                         session_scope=Depends(get_session_scope)):
+def stream_message(session_id: int, request: MessageRequest,
+                   db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user),
+                   session_scope=Depends(get_session_scope)):
     """질문에 대한 답변을 토큰 단위로 흘려보낸다 (Server-Sent Events).
 
     이벤트는 세 종류다.
       - `{"type":"token","content":"..."}` — 답변 조각
       - `{"type":"done","sources":[...]}` — 정상 종료
       - `{"type":"error","detail":"..."}` — 생성 실패 (연결은 정상 종료)
+
+    async def로 만들면 아래 DB 작업이 이벤트 루프를 막는다.
     """
     if not request.message.strip():
         raise HTTPException(status_code=422, detail="질문 내용을 입력해주세요.")

@@ -101,4 +101,5 @@ def get_current_user(
     if user is None:
         raise _UNAUTHORIZED
 
+    db.commit()  # API 함수가 스레드를 기다리는 동안 DB 연결을 붙잡지 않도록 돌려준다
     return user

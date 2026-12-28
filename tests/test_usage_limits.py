@@ -209,6 +209,26 @@ def test_other_users_session_is_not_counted(client, ask, db_session):
     assert db_session.query(LlmRequest).count() == 0
 
 
+def test_connection_is_released_while_waiting_for_the_llm(ask, db_session, monkeypatch):
+    """답변을 기다리며 DB 연결을 붙잡으면, 질문 몇 개로 연결이 모두 차서 서버가 멈춘다."""
+    from app.agents import feedback_agent, tutor_agent
+    held = []
+
+    async def stream(*_, **__):
+        held.append(db_session.in_transaction())
+        yield {"type": "token", "content": "답변"}
+        yield {"type": "sources", "sources": []}
+
+    monkeypatch.setattr(tutor_agent, "astream_tutor", stream)
+    monkeypatch.setattr(
+        tutor_agent, "run_tutor", lambda *a, **k: held.append(db_session.in_transaction()) or ("답변", []))
+    monkeypatch.setattr(
+        feedback_agent, "run_feedback", lambda *a, **k: held.append(db_session.in_transaction()) or "피드백")
+
+    assert [ask(kind).status_code for kind in ("messages", "stream", "feedback")] == [200] * 3
+    assert held == [False] * 3
+
+
 def test_feedback_snapshot_lists_a_limited_number_of_goals(db_session, auth_user):
     today = datetime.now().date()
     db_session.add_all([LearningGoal(
