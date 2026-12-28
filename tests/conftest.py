@@ -23,8 +23,15 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core import rate_limit
 from app.core.database import Base, get_db, get_session_scope
 from app.models import models  # noqa: F401 — Base.metadata에 테이블 등록
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """로그인·가입 횟수는 서버 메모리에 남으므로 테스트마다 지운다."""
+    rate_limit.reset()
 
 
 @pytest.fixture()

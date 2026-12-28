@@ -36,13 +36,20 @@ def _get_secret_key() -> str:
 
 # --- 비밀번호 ---
 
+# 임의의 값을 해시한 것. 없는 계정도 비밀번호를 확인한 것과 같은 시간이 걸리게 한다.
+_DUMMY_HASH = "$2b$12$3XwJ24oiV88r2gz3F8qbae6sfQOiNQ.CWixrM5GblJyShERVRKiZK"
+
+
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
-def verify_password(password: str, password_hash: str) -> bool:
+def verify_password(password: str, password_hash: Optional[str]) -> bool:
+    """password_hash가 None(없는 계정)이면 같은 시간을 쓰고 False를 돌려준다."""
     try:
-        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+        matched = bcrypt.checkpw(
+            password.encode("utf-8"), (password_hash or _DUMMY_HASH).encode("utf-8"))
+        return matched and password_hash is not None
     except ValueError:
         # 해시 형식이 깨진 경우 (예: 평문이 저장됨) 인증 실패로 처리
         return False
