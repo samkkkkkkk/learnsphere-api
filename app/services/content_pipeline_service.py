@@ -6,6 +6,8 @@
 실패한 토픽은 이전 버전을 유지한 채 failed_topics로 기록된다 (부분 성공 허용).
 Qdrant 조회가 실패하거나 새 레슨이 하나도 없으면 세대를 failed로 끝내고 기존 레슨을 유지한다.
 """
+from sqlalchemy.exc import IntegrityError
+
 from . import qdrant_service, openai_service
 from .openai_service import LessonGenerationError
 from ..core.database import SessionLocal
@@ -21,10 +23,15 @@ def request_full_generation(db, created_by: str = None):
     """
     if crud_lessons.get_running_generation(db):
         return None
-    return crud_lessons.create_generation(
-        db, source='pipeline', created_by=created_by,
-        prompt=openai_service.generation_prompt(),
-        params=openai_service.generation_params())
+    try:
+        return crud_lessons.create_generation(
+            db, source='pipeline', created_by=created_by,
+            prompt=openai_service.generation_prompt(),
+            params=openai_service.generation_params())
+    except IntegrityError:
+        # 사전 조회와 insert 사이에 다른 요청이 먼저 시작한 경우 (uq_lesson_generations_running)
+        db.rollback()
+        return None
 
 
 def run_content_generation_for_level(db, generation_id: int, level: str,

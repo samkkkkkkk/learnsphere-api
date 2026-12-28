@@ -1,7 +1,10 @@
 # tests/test_pipeline_db.py
 """생성 파이프라인 DB 전환 테스트 (qdrant/openai 모킹 e2e)."""
+from contextlib import nullcontext
+
 import pytest
 
+from app.crud import crud_documents
 from app.crud import crud_lessons as crud
 from app.models.models import LessonVersion
 from app.services import content_pipeline_service as pipeline
@@ -185,6 +188,39 @@ def test_generate_endpoint_conflict_while_running(client, db_session, monkeypatc
     # no-op 태스크라 세대가 running으로 남음 → 중복 트리거는 409
     second = client.post("/api/v1/admin/generate-all-content", headers=ADMIN_HEADERS)
     assert second.status_code == 409
+
+
+def test_generate_endpoint_conflict_when_requests_race(client, db_session, monkeypatch):
+    """두 요청이 함께 사전 조회를 통과해도 하나만 시작한다."""
+    monkeypatch.setattr(pipeline, "run_full_content_generation", lambda generation_id: None)
+    monkeypatch.setattr(crud, "get_running_generation", lambda db: None)
+
+    statuses = [client.post("/api/v1/admin/generate-all-content",
+                            headers=ADMIN_HEADERS).status_code for _ in range(2)]
+
+    assert statuses == [200, 409]
+    assert len(crud.get_generations(db_session)) == 1
+
+
+def test_startup_fails_interrupted_jobs(client, db_session, monkeypatch):
+    """서버가 꺼져 남은 작업을 기동할 때 정리해야 다시 재생성할 수 있다."""
+    from app import main
+
+    monkeypatch.setattr(pipeline, "run_full_content_generation", lambda generation_id: None)
+    monkeypatch.setattr(main, "session_scope", lambda: nullcontext(db_session))
+    seed_previous_generation(db_session, [("초급", "Stable", "V1")])
+    url = "/api/v1/admin/generate-all-content"
+    interrupted = client.post(url, headers=ADMIN_HEADERS).json()["generation_id"]
+    document = crud_documents.create_document(db_session, "a.md", "md", 1)
+
+    main.fail_interrupted_jobs()
+
+    generation = crud.get_generation(db_session, interrupted)
+    assert (generation.status, generation.failed_topics) == (
+        "failed", [{"error": main.INTERRUPTED_MESSAGE}])
+    assert (document.status, document.error) == ("failed", main.INTERRUPTED_MESSAGE)
+    assert [l["title"] for l in crud.get_lesson_index(db_session)["초급"]] == ["V1"]
+    assert client.post(url, headers=ADMIN_HEADERS).status_code == 200
 
 
 def test_generate_endpoint_requires_admin_key(client):

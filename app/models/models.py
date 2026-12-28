@@ -198,6 +198,12 @@ class LessonGeneration(Base):
     succeeded = Column(Integer)
     failed_topics = Column(JSON)  # [{"level":..., "topic":..., "error":...}]
     versions = relationship("LessonVersion", back_populates="generation")
+    __table_args__ = (
+        # 재생성은 한 번에 하나만 실행한다. 동시에 들어온 요청도 DB가 막는다.
+        Index('uq_lesson_generations_running', 'status', unique=True,
+              postgresql_where=text("status = 'running' AND source = 'pipeline'"),
+              sqlite_where=text("status = 'running' AND source = 'pipeline'")),
+    )
 
 
 class Lesson(Base):
