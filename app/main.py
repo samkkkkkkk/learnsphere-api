@@ -4,12 +4,14 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Depends, BackgroundTasks, HTTPException
+from fastapi import FastAPI, Depends, BackgroundTasks, HTTPException, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from typing import List
 from fastapi.middleware.cors import CORSMiddleware
 
 from .core.database import get_db
+from .core.llm import LLMConfigError
 from .core.security import verify_admin_key
 from .models import models
 from .schemas import schemas
@@ -58,6 +60,12 @@ app.include_router(chat_api.router, prefix="/api/v1")
 app.include_router(auth_api.router, prefix="/api/v1")
 app.include_router(learning_api.router, prefix="/api/v1")
 app.include_router(documents_api.router, prefix="/api/v1")
+
+
+@app.exception_handler(LLMConfigError)
+def handle_llm_config_error(_: Request, exc: LLMConfigError):
+    """LLM 설정이 잘못되면 다른 설정 누락(ADMIN_API_KEY 등)과 같이 503으로 알린다."""
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
 @app.get("/", tags=["Root"])

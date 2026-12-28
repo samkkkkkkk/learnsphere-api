@@ -125,3 +125,37 @@ def test_generate_endpoint_conflict_while_running(client, db_session, monkeypatc
 
 def test_generate_endpoint_requires_admin_key(client):
     assert client.post("/api/v1/admin/generate-all-content").status_code == 401
+
+
+@pytest.mark.parametrize("path", [
+    "/api/v1/admin/generate-all-content", "/api/v1/webhooks/content-updated"])
+def test_generation_records_prompt_and_params(client, monkeypatch, path):
+    monkeypatch.setattr(pipeline, "run_full_content_generation", lambda generation_id: None)
+    monkeypatch.setenv("CHAT_MODEL", "test-model")
+    monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.com/v1")
+    monkeypatch.setenv("LLM_REASONING_EFFORT", "low")
+    monkeypatch.setenv("LLM_API_KEY", "secret-key")
+
+    generation_id = client.post(path, headers=ADMIN_HEADERS).json()["generation_id"]
+    detail = client.get(f"/api/v1/admin/generations/{generation_id}", headers=ADMIN_HEADERS)
+
+    assert detail.json()["params"] == {
+        "model": "test-model",
+        "base_url": "https://llm.example.com/v1",
+        "max_completion_tokens": pipeline.openai_service.MAX_COMPLETION_TOKENS,
+        "reasoning_effort": "low",
+    }
+    for text in ("You are a professional instructor", "{level}", "{topic}", "{context}"):
+        assert text in detail.json()["prompt"]
+    assert "secret-key" not in detail.text
+
+
+def test_generate_endpoint_reports_invalid_llm_config(client, monkeypatch):
+    """설정 오류는 세대를 만들기 전에 503으로 알린다 (모든 토픽이 실패하는 세대를 남기지 않는다)."""
+    monkeypatch.setenv("LLM_REASONING_EFFORT", "xhigh")
+
+    response = client.post("/api/v1/admin/generate-all-content", headers=ADMIN_HEADERS)
+
+    assert response.status_code == 503
+    assert "LLM_REASONING_EFFORT" in response.json()["detail"]
+    assert client.get("/api/v1/admin/generations", headers=ADMIN_HEADERS).json() == []

@@ -394,8 +394,13 @@ data: {"type": "error", "detail": "오류 안내"}
   "succeeded": 46,
   "failed_count": 1,
   "failed_topics": [{ "level": "초급", "topic": "Quick Start", "error": "실패 원인" }],
-  "prompt": null,
-  "params": null
+  "prompt": "[system]\nYou are a professional instructor who teaches React. ...",
+  "params": {
+    "model": "gemini-3.1-flash-lite",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "max_completion_tokens": 16384,
+    "reasoning_effort": "medium"
+  }
 }
 ```
 

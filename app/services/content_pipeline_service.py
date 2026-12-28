@@ -14,10 +14,16 @@ LEVELS = ["초급", "중급", "고급"]
 
 
 def request_full_generation(db, created_by: str = None):
-    """새 세대를 생성해 반환. 이미 실행 중(running)인 세대가 있으면 None."""
+    """새 세대를 생성해 반환. 이미 실행 중(running)인 세대가 있으면 None.
+
+    어떤 프롬프트와 LLM 설정으로 만든 레슨인지 나중에 확인할 수 있게 함께 기록한다.
+    """
     if crud_lessons.get_running_generation(db):
         return None
-    return crud_lessons.create_generation(db, source='pipeline', created_by=created_by)
+    return crud_lessons.create_generation(
+        db, source='pipeline', created_by=created_by,
+        prompt=openai_service.generation_prompt(),
+        params=openai_service.generation_params())
 
 
 def run_content_generation_for_level(db, generation_id: int, level: str,
