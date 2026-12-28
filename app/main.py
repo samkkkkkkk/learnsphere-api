@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .core.body_limit import MB, BodySizeLimitMiddleware
 from .core.database import get_db, session_scope
 from .core.llm import LLMConfigError
-from .core.security import verify_admin_key
+from .core.security import check_secrets, verify_admin_key
 from .models import models
 from .schemas import schemas
 from .crud import crud_content, crud_documents, crud_lessons
@@ -48,6 +48,7 @@ def fail_interrupted_jobs() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    check_secrets()
     fail_interrupted_jobs()
     # 임베딩 모델(KURE-v3, 약 2.6GB)을 기동 시 미리 올려 첫 질문이 느려지지 않게 한다.
     # 로드에 실패하면(모델 이름 오류 등) 검색이 조용히 빈 결과를 내므로 기동을 멈춘다.
