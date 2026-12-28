@@ -4,6 +4,32 @@ import secrets
 from typing import Optional
 from fastapi import Header, HTTPException
 
+EXAMPLE_PREFIX = "your-"  # ENV_EXAMPLE.txt의 예시 값은 모두 이렇게 시작한다
+JWT_SECRET_MIN_BYTES = 32  # HS256 서명 키의 최소 길이
+
+
+class SecretConfigError(Exception):
+    """그대로 쓰면 안 되는 비밀값. 서버를 켜지 않는다."""
+
+
+def check_secrets() -> None:
+    """공개된 예시 값이나 짧은 서명 키를 쓰고 있으면 SecretConfigError를 낸다.
+
+    예시 값은 저장소에 공개되어 있어, 그대로 쓰면 누구나 관리자 API를 부르거나
+    로그인 토큰을 위조할 수 있다. 비어 있는 값은 요청할 때 503으로 막히므로 여기서 다루지 않는다.
+    """
+    problems = []
+    for name in ("ADMIN_API_KEY", "JWT_SECRET_KEY"):
+        value = os.getenv(name, "")
+        if value.strip().lower().startswith(EXAMPLE_PREFIX):
+            problems.append(f"{name}가 ENV_EXAMPLE.txt의 예시 값입니다.")
+        elif name == "JWT_SECRET_KEY" and 0 < len(value.encode("utf-8")) < JWT_SECRET_MIN_BYTES:
+            problems.append(f"{name}가 {JWT_SECRET_MIN_BYTES}바이트보다 짧습니다.")
+    if problems:
+        raise SecretConfigError(
+            " ".join(problems) + " .env의 값을 새로 만든 키로 바꾼 뒤 서버를 다시 켜세요."
+            ' (키 만들기: python -c "import secrets; print(secrets.token_urlsafe(32))")')
+
 
 def verify_admin_key(x_admin_api_key: Optional[str] = Header(None, alias="X-Admin-API-Key")):
     """
