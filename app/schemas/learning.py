@@ -5,7 +5,7 @@
 GoalOut의 progress는 DB 값이 아니라 조회 시 계산해 채운다.
 """
 from datetime import date, datetime
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -15,31 +15,38 @@ from pydantic import BaseModel, Field
 DateType = date
 
 # 목표 카테고리 (프론트 CATEGORY_MAP과 일치)
-GOAL_CATEGORIES = ("programming", "design", "language", "business", "other")
+GoalCategory = Literal["programming", "design", "language", "business", "other"]
 # 목표에 연결할 수 있는 레슨 레벨
-LESSON_LEVELS = ("초급", "중급", "고급")
+LessonLevel = Literal["초급", "중급", "고급"]
+# "HH:MM" (00:00~23:59)
+TimeOfDay = Annotated[str, Field(
+    pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$", description='"HH:MM"')]
 
 
 # --- 목표 ---
 
 class GoalCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
-    category: str = Field(min_length=1, max_length=20)
+    category: GoalCategory
     deadline: date
     description: Optional[str] = None
     daily_study_time: int = Field(ge=15, le=480, description="일일 학습 시간(분)")
-    linked_level: Optional[str] = Field(
+    linked_level: Optional[LessonLevel] = Field(
         default=None, description="지정 시 해당 레벨 레슨 완료가 진도에 합산")
 
 
 class GoalUpdate(BaseModel):
-    """PATCH 부분 수정 — 보낸 필드만 반영한다."""
-    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
-    category: Optional[str] = Field(default=None, min_length=1, max_length=20)
-    deadline: Optional[date] = None
+    """PATCH 부분 수정 — 보낸 필드만 반영한다.
+
+    Optional이 아닌 필드는 생략할 수 있지만 null을 보내면 422다 (DB가 NOT NULL).
+    default=None은 '안 보냄' 표시일 뿐이고 exclude_unset으로 걸러진다.
+    """
+    title: str = Field(default=None, min_length=1, max_length=255)
+    category: GoalCategory = None
+    deadline: date = None
     description: Optional[str] = None
-    daily_study_time: Optional[int] = Field(default=None, ge=15, le=480)
-    linked_level: Optional[str] = None
+    daily_study_time: int = Field(default=None, ge=15, le=480)
+    linked_level: Optional[LessonLevel] = None
 
 
 class GoalProgressDetail(BaseModel):
@@ -55,17 +62,20 @@ class GoalProgressDetail(BaseModel):
 class ScheduleCreate(BaseModel):
     goal_id: int
     date: date
-    time: str = Field(pattern=r"^\d{2}:\d{2}$", description='"HH:MM"')
+    time: TimeOfDay
     content: str = Field(min_length=1, max_length=255)
     duration_minutes: int = Field(ge=15, le=300)
 
 
 class ScheduleUpdate(BaseModel):
-    """PATCH 부분 수정 — completed 전환 시 completed_at을 서버가 관리한다."""
-    date: Optional[DateType] = None
-    time: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}$")
-    content: Optional[str] = Field(default=None, min_length=1, max_length=255)
-    duration_minutes: Optional[int] = Field(default=None, ge=15, le=300)
+    """PATCH 부분 수정 — completed 전환 시 completed_at을 서버가 관리한다.
+
+    null 처리는 GoalUpdate와 같다.
+    """
+    date: DateType = None
+    time: TimeOfDay = None
+    content: str = Field(default=None, min_length=1, max_length=255)
+    duration_minutes: int = Field(default=None, ge=15, le=300)
     completed: Optional[bool] = None
 
 
@@ -154,7 +164,7 @@ class ImportGoal(BaseModel):
     """localStorage에 있던 목표 하나. local_id는 일정 연결용 임시 키다."""
     local_id: int
     title: str = Field(min_length=1, max_length=255)
-    category: str = Field(min_length=1, max_length=20)
+    category: GoalCategory
     deadline: date
     description: Optional[str] = None
     daily_study_time: int = Field(ge=15, le=480)
@@ -163,7 +173,7 @@ class ImportGoal(BaseModel):
 class ImportSchedule(BaseModel):
     local_goal_id: int
     date: date
-    time: str = Field(pattern=r"^\d{2}:\d{2}$")
+    time: TimeOfDay
     content: str = Field(min_length=1, max_length=255)
     duration_minutes: int = Field(ge=15, le=300)
     completed: bool = False
