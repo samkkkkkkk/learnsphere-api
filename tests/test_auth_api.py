@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 import jwt
+import pytest
 
 from app.core import auth
 from app.crud import crud_users
@@ -42,6 +43,22 @@ def test_signup_short_password_returns_422(client):
     response = client.post("/api/v1/auth/signup", json={**SIGNUP, "password": "short"})
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("password", ["a" * 73, "가" * 25, "😀" * 19])
+def test_signup_password_over_72_bytes_returns_422(client, password):
+    """bcrypt는 72바이트를 넘으면 오류를 낸다. 글자 수가 72자 이하여도 막아야 한다."""
+    response = client.post("/api/v1/auth/signup", json={**SIGNUP, "password": password})
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("password", ["a" * 72, "가" * 24])
+def test_signup_password_of_72_bytes_can_login(client, password):
+    assert client.post("/api/v1/auth/signup", json={
+        **SIGNUP, "password": password}).status_code == 201
+    assert client.post("/api/v1/auth/login", json={
+        "email": SIGNUP["email"], "password": password}).status_code == 200
 
 
 def test_password_stored_as_hash(client, db_session):

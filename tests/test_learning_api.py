@@ -430,3 +430,85 @@ def test_goal_progress_counts_completed_schedules(client, auth_headers):
     assert stored["progress"] == 50.0
     assert stored["progress_detail"]["schedule_done"] == 2
     assert stored["progress_detail"]["schedule_total"] == 4
+
+
+# --- 입력값 검증 ---
+
+SCHEDULE_PAYLOAD = {
+    "date": "2026-12-28", "time": "20:00", "content": "Effect 복습",
+    "duration_minutes": 60,
+}
+
+
+@pytest.fixture()
+def goal_url(client, auth_headers):
+    goal = _create_goal(client, auth_headers, linked_level="초급")
+    return f"/api/v1/learning/goals/{goal['id']}"
+
+
+@pytest.fixture()
+def schedule_url(client, auth_headers, goal_url):
+    response = client.post("/api/v1/learning/schedules", headers=auth_headers, json={
+        **SCHEDULE_PAYLOAD, "goal_id": int(goal_url.rsplit("/", 1)[1])})
+    assert response.status_code == 201, response.text
+    return f"/api/v1/learning/schedules/{response.json()['id']}"
+
+
+@pytest.mark.parametrize("field", ["title", "category", "deadline", "daily_study_time"])
+def test_patch_goal_rejects_null(client, auth_headers, goal_url, field):
+    response = client.patch(goal_url, json={field: None}, headers=auth_headers)
+    assert response.status_code == 422
+
+
+def test_patch_goal_clears_optional_fields_with_null(client, auth_headers, goal_url):
+    response = client.patch(goal_url, headers=auth_headers, json={
+        "description": None, "linked_level": None})
+
+    assert response.status_code == 200
+    assert response.json()["description"] is None
+    assert response.json()["linked_level"] is None
+    assert response.json()["title"] == GOAL_PAYLOAD["title"]
+
+
+@pytest.mark.parametrize("field", ["date", "time", "content", "duration_minutes"])
+def test_patch_schedule_rejects_null(client, auth_headers, schedule_url, field):
+    response = client.patch(schedule_url, json={field: None}, headers=auth_headers)
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("time", ["99:99", "24:00", "23:60", "9:00"])
+def test_schedule_rejects_invalid_time(client, auth_headers, goal_url, schedule_url, time):
+    created = client.post("/api/v1/learning/schedules", headers=auth_headers, json={
+        **SCHEDULE_PAYLOAD, "goal_id": int(goal_url.rsplit("/", 1)[1]), "time": time})
+    patched = client.patch(schedule_url, json={"time": time}, headers=auth_headers)
+
+    assert (created.status_code, patched.status_code) == (422, 422)
+
+
+@pytest.mark.parametrize("time", ["00:00", "19:59", "23:59"])
+def test_schedule_accepts_valid_time(client, auth_headers, schedule_url, time):
+    response = client.patch(schedule_url, json={"time": time}, headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json()["time"] == time
+
+
+@pytest.mark.parametrize("override", [
+    {"category": "cooking"}, {"linked_level": "입문"}, {"linked_level": "x" * 21}])
+def test_goal_rejects_unknown_category_and_level(client, auth_headers, goal_url, override):
+    created = client.post("/api/v1/learning/goals", headers=auth_headers,
+                          json={**GOAL_PAYLOAD, **override})
+    patched = client.patch(goal_url, json=override, headers=auth_headers)
+
+    assert (created.status_code, patched.status_code) == (422, 422)
+
+
+@pytest.mark.parametrize("goal_override, schedule_override", [
+    ({"category": "cooking"}, {}), ({}, {"time": "99:99"})])
+def test_import_rejects_invalid_values(client, auth_headers, goal_override,
+                                       schedule_override):
+    response = client.post("/api/v1/learning/import", headers=auth_headers, json={
+        "goals": [{**GOAL_PAYLOAD, "local_id": 1, **goal_override}],
+        "schedules": [{**SCHEDULE_PAYLOAD, "local_goal_id": 1, **schedule_override}]})
+
+    assert response.status_code == 422
+    assert client.get("/api/v1/learning/goals", headers=auth_headers).json() == []
