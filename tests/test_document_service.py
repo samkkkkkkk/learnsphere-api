@@ -100,6 +100,29 @@ def test_chunk_text_strips_frontmatter():
     assert "실제 본문" in chunks[0]
 
 
+@pytest.mark.parametrize("frontmatter", [
+    "---\ntitle: x\ntags:\n  - a\n- b\n# 주석\n\ndate: 2026-01-01\n---\n",
+    "---\r\ntitle: x\r\n---\r\n",
+    "\n--- \ntitle: x\n--- \n",
+])
+def test_strip_frontmatter_removes_metadata(frontmatter):
+    assert document_service.strip_frontmatter(frontmatter + "본문\n\n---\n\n끝") == "본문\n\n---\n\n끝"
+
+
+@pytest.mark.parametrize("text", [
+    "# 소개\n첫 문단\n\n| 이름 | 값 |\n|---|---|\n| a | 1 |\n\n끝 문단",
+    "# 소개\n첫 문단\n\n---\n\n둘째\n\n---\n\n셋째",
+    "---\n# 소개\n첫 문단\n---\n둘째",
+    "---\n첫 문단\ntitle: x\n---\n둘째",
+    "---\ntitle: x\n첫 문단입니다.\n---\n둘째",
+    "---\ntitle: 닫는 줄이 없는 문서\n본문",
+    "2026---2027---계획",
+])
+def test_chunk_text_keeps_body_with_dashes(text):
+    """표나 구분선의 '---' 때문에 앞 내용이 사라지지 않아야 한다."""
+    assert document_service.chunk_text(text, "문서") == [f"제목: 문서\n\n{text}"]
+
+
 def test_chunk_text_splits_on_h2():
     text = "도입부\n## 첫 번째\n내용1\n## 두 번째\n내용2"
     chunks = document_service.chunk_text(text, "문서")
