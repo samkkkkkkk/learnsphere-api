@@ -61,8 +61,13 @@ class MessageOut(BaseModel):
 
 # --- 메시지 전송 ---
 
+# 프론트 constants/limits.ts와 같은 값이어야 한다
+MESSAGE_MAX_LENGTH = 2000
+
+
 class MessageRequest(BaseModel):
-    message: str = Field(min_length=1, description="사용자 질문")
+    message: str = Field(
+        min_length=1, max_length=MESSAGE_MAX_LENGTH, description="사용자 질문")
 
 
 class ChatResponse(BaseModel):

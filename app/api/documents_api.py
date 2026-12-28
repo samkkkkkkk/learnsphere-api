@@ -51,9 +51,8 @@ async def upload_document(background_tasks: BackgroundTasks,
     if not data:
         raise HTTPException(status_code=400, detail="빈 파일은 업로드할 수 없습니다.")
     if len(data) > document_service.MAX_FILE_SIZE:
-        limit_mb = document_service.MAX_FILE_SIZE // (1024 * 1024)
         raise HTTPException(
-            status_code=413, detail=f"파일이 너무 큽니다. 최대 {limit_mb}MB.")
+            status_code=413, detail=document_service.FILE_TOO_LARGE_MESSAGE)
 
     if crud_documents.get_by_filename(db, file.filename):
         raise HTTPException(

@@ -30,6 +30,7 @@ SUPPORTED_EXTENSIONS = {"pdf", "md", "txt"}
 CHUNK_MAX_TOKENS = 2000
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # bytes를 메모리로 다루므로 상한이 필요하다
+FILE_TOO_LARGE_MESSAGE = f"파일이 너무 큽니다. 최대 {MAX_FILE_SIZE // (1024 * 1024)}MB."
 
 # 파일 맨 앞에서 '---' 줄로 감싼 구간. 메타데이터인지는 strip_frontmatter가 내용을 보고 정한다.
 FRONTMATTER_BLOCK = re.compile(
