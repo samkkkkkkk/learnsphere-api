@@ -109,7 +109,7 @@ def test_failed_generation_leaves_current_untouched(db_session):
 # --- is_current 유일성 ---
 
 def test_is_current_unique_constraint(db_session):
-    gen1 = crud.create_generation(db_session, "pipeline")
+    gen1 = crud.create_generation(db_session, "import")
     lesson = crud.upsert_lesson(db_session, "초급", "dup", "Dup")
     v1 = crud.insert_version(db_session, lesson, gen1.id, make_content("V1"), 1)
     v1.is_current = True

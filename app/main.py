@@ -6,16 +6,17 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Depends, BackgroundTasks, HTTPException, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from typing import List
 from fastapi.middleware.cors import CORSMiddleware
 
-from .core.database import get_db
+from .core.database import get_db, session_scope
 from .core.llm import LLMConfigError
 from .core.security import verify_admin_key
 from .models import models
 from .schemas import schemas
-from .crud import crud_content
+from .crud import crud_content, crud_documents, crud_lessons
 from .services import content_pipeline_service, embedding_service
 
 # --- API 라우터 임포트 ---
@@ -24,8 +25,29 @@ from .api import lesson_api, admin_api, chat_api, auth_api, learning_api, docume
 # 데이터베이스 스키마는 alembic으로 관리한다. 서버 기동 전 `uv run alembic upgrade head` 실행.
 
 
+INTERRUPTED_MESSAGE = "서버가 작업 중에 종료되었습니다."
+
+
+def fail_interrupted_jobs() -> None:
+    """지난 실행에서 끝내지 못한 재생성과 문서 처리를 실패로 바꾼다.
+
+    백그라운드 작업은 서버 프로세스 안에서 돌기 때문에 서버가 꺼지면 함께 사라진다.
+    상태가 '실행 중'으로 남으면 재생성 요청이 계속 409로 거절된다.
+    """
+    try:
+        with session_scope() as db:
+            generations = crud_lessons.fail_interrupted_generations(db, INTERRUPTED_MESSAGE)
+            documents = crud_documents.fail_interrupted_documents(db, INTERRUPTED_MESSAGE)
+    except SQLAlchemyError as exc:
+        print(f"⚠️ [Startup] 중단된 작업을 정리하지 못했습니다. DB를 확인한 뒤 서버를 다시 시작하세요: {exc}")
+        return
+    if generations or documents:
+        print(f"[Startup] 중단된 작업을 실패로 바꿨습니다. (재생성 {generations}건, 문서 {documents}건)")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    fail_interrupted_jobs()
     # 임베딩 모델(KURE-v3, 약 2.6GB)을 기동 시 미리 올려 첫 질문이 느려지지 않게 한다.
     # 로드에 실패하면(모델 이름 오류 등) 검색이 조용히 빈 결과를 내므로 기동을 멈춘다.
     # 테스트처럼 모델이 필요 없을 때는 EMBEDDING_PRELOAD=false로 끈다.

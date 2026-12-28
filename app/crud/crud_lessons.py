@@ -69,6 +69,16 @@ def fail_generation(db: Session, generation_id: int, error: str = None,
     db.commit()
 
 
+def fail_interrupted_generations(db: Session, error: str) -> int:
+    """끝나지 않은 세대를 실패로 바꾸고 그 수를 반환한다 (서버 기동 시 호출)."""
+    generations = (db.query(LessonGeneration)
+                   .filter(LessonGeneration.status == 'running')
+                   .all())
+    for generation in generations:
+        fail_generation(db, generation.id, error=error)
+    return len(generations)
+
+
 # --- 레슨/버전 적재 (세대 진행 중, is_current 미변경) ---
 
 def upsert_lesson(db: Session, level: str, slug: str, topic: str = None) -> Lesson:
