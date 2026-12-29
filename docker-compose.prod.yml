@@ -1,0 +1,99 @@
+# LearnSphere — 운영 서버용 (화면, API, PostgreSQL, Qdrant를 서버 한 대에)
+#
+# 준비: deploy/ENV_PROD_EXAMPLE.txt를 .env로 복사해 값을 채우고, 빌드한 화면을 dist/에 둔다.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build     # 시작, 업데이트
+#   docker compose -f docker-compose.prod.yml logs -f api       # 로그
+#   docker compose -f docker-compose.prod.yml down              # 중지 (데이터는 유지)
+#
+# down에 -v를 붙이면 DB와 벡터가 모두 지워진다.
+
+# 개발용(docker-compose.yml)의 볼륨 이름이 learnsphere_로 시작하므로 겹치지 않게 한다.
+name: learnsphere-prod
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  caddy:
+    <<: *common
+    image: caddy:2.11-alpine
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?.env에 SITE_DOMAIN을 넣으세요}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./dist:/srv:ro
+      - caddy_data:/data  # HTTPS 인증서. 지우면 다시 발급받아야 한다
+
+  api:
+    <<: *common
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+      qdrant: { condition: service_healthy }
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-learnsphere}:${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 넣으세요}@db:5432/${POSTGRES_DB:-learnsphere}
+      QDRANT_URL: http://qdrant:6333
+      EMBEDDING_DEVICE: cpu
+      # Caddy가 알려 주는 사용자 IP를 쓴다. 없으면 모두 같은 IP로 보여 횟수 제한이 합산된다.
+      FORWARDED_ALLOW_IPS: ${NETWORK_SUBNET:-172.28.0.0/24}
+    volumes:
+      - model_cache:/cache
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15m  # 처음에는 임베딩 모델을 내려받는다
+
+  db:
+    <<: *common
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-learnsphere}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-learnsphere}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  qdrant:
+    <<: *common
+    image: qdrant/qdrant:v1.18.3  # docker-compose.yml과 같은 버전
+    ports:
+      # 벡터를 옮기거나 백업할 때 서버 안에서만 접근한다. 인증이 없으므로 밖으로 열지 않는다.
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${NETWORK_SUBNET:-172.28.0.0/24}
+
+volumes:
+  caddy_data:
+  model_cache:
+  postgres_data:
+  qdrant_data:
