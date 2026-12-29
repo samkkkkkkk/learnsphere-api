@@ -3,8 +3,8 @@
 # DATABASE_URL, QDRANT_URL, EMBEDDING_DEVICE는 docker-compose.prod.yml이 넣으므로 적지 않습니다.
 # 여기에 없는 설정은 기본값을 씁니다. 전체 목록은 ENV_EXAMPLE.txt에 있습니다.
 
-# 접속 주소 (https:// 없이). DNS가 이 서버를 가리켜야 HTTPS 인증서를 받을 수 있습니다.
-SITE_DOMAIN=learnsphere.layerworks.cloud
+# 접속 주소 (https:// 없이, 예: app.example.com). DNS가 이 서버를 가리켜야 HTTPS 인증서를 받을 수 있습니다.
+SITE_DOMAIN=
 
 # PostgreSQL. 접속 주소에 그대로 들어가므로 영문과 숫자만 쓰세요. 만들기: openssl rand -hex 24
 # DB를 처음 만들 때만 적용됩니다. 나중에 바꾸려면 DB 안에서도 바꿔야 합니다.
