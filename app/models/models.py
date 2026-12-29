@@ -65,6 +65,8 @@ class LlmRequest(Base):
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
     created_at = Column(DateTime, nullable=False, index=True)
+    # 답변을 받지 못한 요청. 한 사람의 하루 횟수에서만 뺀다 (llm_usage_service.mark_failed)
+    failed = Column(Boolean, nullable=False, default=False, server_default=text('false'))
 
 
 class LearningGoal(Base):

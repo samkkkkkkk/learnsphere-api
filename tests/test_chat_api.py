@@ -308,7 +308,8 @@ def test_stream_saves_partial_on_early_close(client, db_session, auth_user,
 
     async def consume_first_token_then_close():
         stream_gen = chat_api.answer_stream(
-            "useState가 뭐야?", [], None, session_id, auth_user.id, _scope)
+            "useState가 뭐야?", [], None, session_id, auth_user.id, _scope,
+            request_id=0)
         first = await stream_gen.__anext__()
         await stream_gen.aclose()  # 클라이언트가 창을 닫은 상황
         return first
