@@ -9,6 +9,7 @@ from starlette.requests import Request
 from app.core import auth, rate_limit
 from app.crud import crud_learning, crud_users
 from app.models.models import ChatMessage, LearningGoal, LlmRequest
+from app.services import llm_usage_service
 
 LOGIN = "/api/v1/auth/login"
 SIGNUP = "/api/v1/auth/signup"
@@ -179,6 +180,82 @@ def test_daily_limit_survives_deleting_chats(client, ask, auth_user, auth_header
     assert blocked.status_code == 429
     assert blocked.json()["detail"] == \
         "하루에 쓸 수 있는 AI 답변을 모두 썼습니다. 2시간 뒤에 다시 시도해주세요."
+
+
+@pytest.fixture()
+def broken_llm(ask, monkeypatch):
+    """답변을 시작하지 못하는 LLM. before를 바꾸면 그만큼 보낸 뒤 실패한다."""
+    from app.agents import feedback_agent, tutor_agent
+    before = []
+
+    def fail(*_, **__):
+        raise tutor_agent.TutorError("503", kind="overloaded")
+
+    async def stream(*_, **__):
+        for content in before:
+            yield {"type": "token", "content": content}
+        fail()
+
+    def fail_feedback(*_, **__):
+        raise feedback_agent.FeedbackError("503")
+
+    monkeypatch.setattr(tutor_agent, "run_tutor", fail)
+    monkeypatch.setattr(tutor_agent, "astream_tutor", stream)
+    monkeypatch.setattr(feedback_agent, "run_feedback", fail_feedback)
+    return before
+
+
+@pytest.mark.parametrize("kind, status", [("messages", 502), ("stream", 200), ("feedback", 502)])
+def test_failed_request_is_returned_to_the_user(ask, broken_llm, auth_user, db_session, kind, status):
+    add_requests(db_session, auth_user.id, 49, timedelta(hours=1))
+
+    # 실패가 하루 횟수를 쓰지 않으므로 50번째 자리가 계속 남는다
+    assert [ask(kind).status_code for _ in range(3)] == [status] * 3
+    assert db_session.query(LlmRequest).filter_by(failed=True).count() == 3
+
+
+def test_failed_requests_still_count_for_other_limits(ask, broken_llm, monkeypatch):
+    """돌려받은 횟수로 실패를 끝없이 반복할 수 없어야 한다."""
+    assert [ask().status_code for _ in range(6)] == [502] * 5 + [429]
+
+    monkeypatch.setenv("LLM_USER_MINUTE_LIMIT", "100")
+    monkeypatch.setenv("LLM_TOTAL_DAILY_LIMIT", "7")
+    assert [ask().status_code for _ in range(3)] == [502, 502, 429]
+
+
+def test_partial_answer_is_counted(ask, broken_llm, db_session):
+    broken_llm.append("답변 일부")
+    assert '"error"' in ask("stream").text
+    assert db_session.query(LlmRequest).one().failed is False
+
+
+def test_leaving_before_the_answer_is_counted(ask, auth_user, db_session, monkeypatch):
+    """질문을 보내고 바로 창을 닫으면 LLM은 이미 불렀으므로 횟수를 돌려주지 않는다."""
+    from contextlib import contextmanager
+
+    from app.agents import tutor_agent
+    from app.api import chat_api
+
+    async def never_answers(*_, **__):
+        await asyncio.sleep(60)
+        yield
+
+    @contextmanager
+    def scope():
+        yield db_session
+
+    monkeypatch.setattr(tutor_agent, "astream_tutor", never_answers)
+    request_id = llm_usage_service.reserve(db_session, auth_user.id)
+
+    async def leave():
+        answer = asyncio.create_task(anext(chat_api.answer_stream(
+            "질문", [], None, ask.session_id, auth_user.id, scope, request_id)))
+        await asyncio.sleep(0.01)
+        answer.cancel()
+        await asyncio.gather(answer, return_exceptions=True)
+
+    asyncio.run(leave())
+    assert db_session.query(LlmRequest).one().failed is False
 
 
 def test_requests_older_than_a_day_do_not_count(ask, auth_user, db_session):

@@ -54,6 +54,7 @@
 | `LLM_TOTAL_DAILY_LIMIT` | 400 | 모든 사람의 튜터 질문과 학습 피드백 (24시간) |
 
 - LLM 사용량은 DB의 `llm_requests`에 기록합니다. 관리자의 레슨 생성은 세지 않습니다.
+- 답변을 전혀 받지 못한 요청은 `LLM_USER_DAILY_LIMIT`에서 뺍니다. 1분 제한과 전체 한도에서는 그대로 셉니다.
 - 나머지는 서버 메모리에서 세므로 서버를 다시 켜면 초기화됩니다.
 - nginx 같은 프록시 뒤에서는 모든 사용자가 같은 IP로 보여 함께 막힙니다. uvicorn에 `--proxy-headers --forwarded-allow-ips=<프록시 주소>`를 넣으세요.
 

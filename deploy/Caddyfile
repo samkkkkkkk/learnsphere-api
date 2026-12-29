@@ -1,0 +1,47 @@
+{
+	# 방화벽에서 UDP 443을 열지 않으므로 HTTP/3은 끈다.
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$SITE_DOMAIN} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# API. FastAPI의 /docs와 /openapi.json은 이 경로 밖이라 공개되지 않는다.
+	handle /api/* {
+		# 튜터 답변(text/event-stream)은 압축하지 않고 바로 흘려보낸다.
+		encode {
+			match header Content-Type application/json*
+		}
+		reverse_proxy api:8000
+	}
+
+	# 파일 이름에 해시가 붙어 내용이 바뀌지 않는다. 없는 파일은 index.html로 넘기지 않고 404로 끝낸다.
+	handle /assets/* {
+		root * /srv
+		encode
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# 화면. /roadmap처럼 파일이 없는 주소는 index.html을 준다.
+	handle {
+		root * /srv
+		encode
+		header Cache-Control no-cache
+		try_files {path} /index.html
+		file_server
+	}
+
+	handle_errors {
+		header Cache-Control no-store
+		respond "{err.status_code} {err.status_text}"
+	}
+}
