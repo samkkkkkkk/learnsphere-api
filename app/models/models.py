@@ -53,6 +53,22 @@ class ChatMessage(Base):
     session = relationship("ChatSession", back_populates="messages")
 
 
+class LlmRequest(Base):
+    """학습자가 보낸 LLM 요청 한 건 (사용량 제한용).
+
+    대화를 지워도 사용량은 남아야 하므로 대화와 연결하지 않는다.
+    """
+    __tablename__ = 'llm_requests'
+    __table_args__ = (
+        Index('ix_llm_requests_user_created', 'user_id', 'created_at'),
+    )
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
+    created_at = Column(DateTime, nullable=False, index=True)
+    # 답변을 받지 못한 요청. 한 사람의 하루 횟수에서만 뺀다 (llm_usage_service.mark_failed)
+    failed = Column(Boolean, nullable=False, default=False, server_default=text('false'))
+
+
 class LearningGoal(Base):
     """학습자가 세운 학습 목표.
 
@@ -198,6 +214,12 @@ class LessonGeneration(Base):
     succeeded = Column(Integer)
     failed_topics = Column(JSON)  # [{"level":..., "topic":..., "error":...}]
     versions = relationship("LessonVersion", back_populates="generation")
+    __table_args__ = (
+        # 재생성은 한 번에 하나만 실행한다. 동시에 들어온 요청도 DB가 막는다.
+        Index('uq_lesson_generations_running', 'status', unique=True,
+              postgresql_where=text("status = 'running' AND source = 'pipeline'"),
+              sqlite_where=text("status = 'running' AND source = 'pipeline'")),
+    )
 
 
 class Lesson(Base):

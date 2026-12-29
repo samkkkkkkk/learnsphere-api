@@ -1,0 +1,9 @@
+# 이미지에 필요한 것만 넣는다. .env, 평가 자료, 백업은 들어가지 않는다.
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!alembic
+!app
+**/__pycache__
+**/.DS_Store

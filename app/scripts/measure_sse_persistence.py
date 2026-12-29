@@ -238,7 +238,10 @@ async def run_mode(mode: str, port: int, args) -> List[dict]:
     env = {**os.environ, "DATABASE_URL": args.database_url, "SSE_EVAL_MODE": mode,
            "EMBEDDING_PRELOAD": "false", "LLM_API_KEY": "unused",
            "LANGFUSE_TRACING_ENABLED": "false",  # 가짜 LLM의 기록을 보내지 않는다
-           "JWT_SECRET_KEY": "sse-eval-only-secret-0123456789abcdef"}
+           "JWT_SECRET_KEY": "sse-eval-only-secret-0123456789abcdef",
+           # 한 계정으로 질문을 연달아 보내므로 사용량 제한에 걸리지 않게 한다
+           "LLM_USER_MINUTE_LIMIT": "1000000", "LLM_USER_DAILY_LIMIT": "1000000",
+           "LLM_TOTAL_DAILY_LIMIT": "1000000"}
     server = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.scripts.measure_sse_persistence:create_app",
          "--factory", "--port", str(port), "--log-level", "warning"], cwd=ROOT, env=env)

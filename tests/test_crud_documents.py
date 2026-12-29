@@ -57,6 +57,18 @@ def test_mark_failed_records_error(db_session, document):
     assert document.completed_at is not None
 
 
+def test_fail_interrupted_documents(db_session, document):
+    processing = crud_documents.create_document(db_session, "b.md", "md", 1)
+    crud_documents.mark_processing(db_session, processing.id)
+    completed = crud_documents.create_document(db_session, "c.md", "md", 1)
+    crud_documents.mark_completed(db_session, completed.id, 3)
+
+    assert crud_documents.fail_interrupted_documents(db_session, "서버 종료") == 2
+
+    assert [(d.status, d.error) for d in (document, processing, completed)] == [
+        ("failed", "서버 종료"), ("failed", "서버 종료"), ("completed", None)]
+
+
 def test_delete_document(db_session, document):
     crud_documents.delete_document(db_session, document)
     assert crud_documents.get_document(db_session, document.id) is None

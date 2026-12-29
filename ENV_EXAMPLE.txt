@@ -54,11 +54,23 @@ LANGFUSE_SECRET_KEY=
 # 일본 리전. 키를 발급받은 리전과 같아야 한다.
 LANGFUSE_BASE_URL=https://jp.cloud.langfuse.com
 
+# 아래 두 키는 예시 값 그대로면 서버가 켜지지 않습니다. 각각 새로 만들어 넣으세요.
+# 만들기: python -c "import secrets; print(secrets.token_urlsafe(32))"
+
 # Admin API 인증 키 (관리자 엔드포인트/웹훅 호출 시 X-Admin-API-Key 헤더로 전달)
 ADMIN_API_KEY=your-admin-api-key
 
-# 학습자 로그인용 JWT 서명 키. HS256이므로 32바이트 이상을 쓰세요.
-# 예: python -c "import secrets; print(secrets.token_urlsafe(32))"
+# 학습자 로그인용 JWT 서명 키. HS256이므로 32바이트보다 짧으면 서버가 켜지지 않습니다.
 JWT_SECRET_KEY=your-jwt-secret-key-at-least-32-bytes
 # 토큰 유효 기간(분). 기본 10080 = 7일
 JWT_EXPIRE_MINUTES=10080
+
+# 횟수 제한 (1 이상의 정수). 넘으면 429로 거절한다. 설명은 docs/OPERATIONS.md의 '횟수 제한'.
+LOGIN_FAILURE_LIMIT=10
+LOGIN_IP_LIMIT=50
+SIGNUP_IP_LIMIT=10
+ADMIN_KEY_FAILURE_LIMIT=10
+PASSWORD_CHECK_CONCURRENCY=4
+LLM_USER_MINUTE_LIMIT=5
+LLM_USER_DAILY_LIMIT=50
+LLM_TOTAL_DAILY_LIMIT=400

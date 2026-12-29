@@ -9,6 +9,7 @@ point id는 (document_id, chunk_idx) 기반 결정적 uuid5다 — 같은 문서
 """
 import io
 import os
+import re
 import uuid
 
 from pypdf import PdfReader
@@ -29,6 +30,13 @@ SUPPORTED_EXTENSIONS = {"pdf", "md", "txt"}
 CHUNK_MAX_TOKENS = 2000
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # bytes를 메모리로 다루므로 상한이 필요하다
+FILE_TOO_LARGE_MESSAGE = f"파일이 너무 큽니다. 최대 {MAX_FILE_SIZE // (1024 * 1024)}MB."
+
+# 파일 맨 앞에서 '---' 줄로 감싼 구간. 메타데이터인지는 strip_frontmatter가 내용을 보고 정한다.
+FRONTMATTER_BLOCK = re.compile(
+    r"\A\s*---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
+FRONTMATTER_KEY = re.compile(r"[A-Za-z0-9_.-]+[ \t]*:")
+FRONTMATTER_CONTINUATION = re.compile(r"\s|#|- ")  # 들여쓴 값, 주석, 목록
 
 POINT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "learnsphere/uploaded-docs")
 
@@ -72,15 +80,30 @@ def extract_text(file_type: str, data: bytes) -> str:
     return text
 
 
+def strip_frontmatter(text: str) -> str:
+    """맨 앞의 YAML 메타데이터(`key: value`)를 뗀다. 메타데이터가 아니면 그대로 둔다.
+
+    마크다운에서 '---'는 구분선과 표에도 쓰이므로, 있는지만 보고 자르면 본문이 사라진다.
+    """
+    match = FRONTMATTER_BLOCK.match(text)
+    if match is None:
+        return text
+    lines = [line for line in match.group(1).splitlines() if line.strip()]
+    if not lines or not FRONTMATTER_KEY.match(lines[0]):
+        return text
+    if not all(FRONTMATTER_KEY.match(line) or FRONTMATTER_CONTINUATION.match(line)
+               for line in lines):
+        return text
+    return text[match.end():]
+
+
 def chunk_text(text: str, title: str) -> list:
     """본문을 임베딩 가능한 청크들로 나눈다.
 
     index_data.py의 React 문서 청킹을 일반화한 것: frontmatter 제거 →
     '## ' 소제목 분할 → 제목 헤더 프리픽스 → 토큰 예산 내로 재분할.
     """
-    content_parts = text.split("---", 2)
-    actual_content = (content_parts[2].strip()
-                      if len(content_parts) > 2 else text.strip())
+    actual_content = strip_frontmatter(text).strip()
 
     # 검색 정확도를 높이기 위해 메타데이터를 청크 머리에 붙인다
     header = f"제목: {title}\n\n"

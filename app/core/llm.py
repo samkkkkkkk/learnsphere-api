@@ -127,7 +127,8 @@ def create_chat_model(max_tokens: int, max_retries: int = 2,
     max_retries: 한도 초과 등에서 SDK가 다시 보내는 횟수. 하루 한도를 재는 평가 스크립트는 0으로 둔다.
     stream_usage: Groq는 요청하지 않아도 사용량을 보내고, 켜면 한 번 더 보낸다. Gemini·OpenAI는
       요청해야 보낸다. 그래서 Groq가 아닐 때만 켠다.
-    effort, timeout: 지정하지 않으면 공통 설정을 따른다. 검색어 수정처럼 짧은 호출에서만 바꾼다.
+    effort, timeout: 지정하지 않으면 공통 설정을 따른다. 튜터 답변과 검색어 수정처럼 학습자가
+      화면 앞에서 기다리는 호출은 더 짧은 시간을 넘긴다.
     """
     options = request_options(max_tokens)
     return _chat_model_class()(

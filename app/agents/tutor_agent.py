@@ -15,6 +15,14 @@ from . import tutor_query
 # 답변 + 추론 토큰 상한. gpt-oss는 추론 토큰도 이 한도에 포함된다.
 MAX_COMPLETION_TOKENS = 4096
 
+# 응답이 오지 않는 LLM 요청을 기다리는 시간(초)과, 실패했을 때 다시 보내는 횟수.
+# 공통 설정(90초, 2회)으로는 Gemini가 과부하일 때 시도마다 기다린 시간이 더해져 최대 270초까지
+# 걸릴 수 있었다(2026-12-29 측정에서 94초 뒤 실패). 지금은 20초씩 두 번, 약 40초다.
+# (서버가 Retry-After로 기다릴 시간을 정해 주면 SDK가 그만큼 더 기다린다.)
+# 스트리밍에서는 조각 사이의 대기 시간에 적용되므로 긴 답변을 자르지 않는다.
+LLM_TIMEOUT_SECONDS = 20
+LLM_MAX_RETRIES = 1
+
 # LLM에 실어 보낼 이전 대화 최대 개수. 토큰 비용과 응답 지연을 억제한다.
 MAX_HISTORY_TURNS = 10
 
@@ -73,7 +81,8 @@ class TutorError(Exception):
     kind는 학습자에게 보여줄 안내를 고르는 데 쓴다 (4.5).
       - too_large: 요청이 모델 한도보다 크다 (413). 기다려도 해결되지 않는다.
       - rate_limited: 요청이 몰렸다 (429). 잠시 뒤 다시 보내면 된다.
-      - timeout: 응답이 정해진 시간 안에 오지 않았다 (llm.request_timeout).
+      - overloaded: LLM 서버가 과부하다 (503). 우리 쪽 요청량과 상관없이 생긴다.
+      - timeout: 응답이 정해진 시간 안에 오지 않았다 (LLM_TIMEOUT_SECONDS).
       - unknown: 그 밖의 오류.
     """
 
@@ -83,13 +92,16 @@ class TutorError(Exception):
 
 
 def error_kind(error: BaseException) -> str:
-    if isinstance(error, TimeoutError) or type(error).__name__ == "APITimeoutError":
+    # 첫 조각이 오기 전에 멈추면 APITimeoutError(openai), 답변 도중에 멈추면 ReadTimeout(httpx)이 온다.
+    if isinstance(error, TimeoutError) or type(error).__name__ in ("APITimeoutError", "ReadTimeout"):
         return "timeout"
     status = getattr(error, "status_code", None)
     if status == 413:
         return "too_large"
     if status == 429:
         return "rate_limited"
+    if status == 503:
+        return "overloaded"
     return "unknown"
 
 
@@ -114,7 +126,9 @@ def _get_llm() -> BaseChatModel:
     """LLM 클라이언트를 지연 생성한다 (import 시점에 키를 요구하지 않도록)."""
     global _llm
     if _llm is None:
-        _llm = llm.create_chat_model(max_tokens=MAX_COMPLETION_TOKENS)
+        _llm = llm.create_chat_model(
+            max_tokens=MAX_COMPLETION_TOKENS, max_retries=LLM_MAX_RETRIES,
+            timeout=LLM_TIMEOUT_SECONDS)
     return _llm
 
 

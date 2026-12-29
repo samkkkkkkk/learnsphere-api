@@ -19,6 +19,7 @@ from ..schemas.chat import (
     ChatResponse, ChatTurn, MessageOut, MessageRequest, SessionCreateRequest,
     SessionOut,
 )
+from ..services import llm_usage_service
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
@@ -28,6 +29,7 @@ GENERATION_ERROR_MESSAGE = "답변을 생성하지 못했습니다. 잠시 후 �
 ERROR_MESSAGES = {
     "too_large": "질문과 이전 대화가 길어 한 번에 처리할 수 없습니다. 새 대화를 시작하거나 질문을 짧게 줄여 주세요.",
     "rate_limited": "지금 요청이 많아 답변을 만들지 못했습니다. 1분쯤 뒤에 다시 시도해주세요.",
+    "overloaded": "AI 서버가 혼잡해 답변을 만들지 못했습니다. 잠시 후 다시 시도해주세요.",
     "timeout": "답변이 너무 늦어져 중단했습니다. 다시 시도해주세요.",
 }
 
@@ -110,6 +112,7 @@ def _prepare_turn(db: Session, session: ChatSession, message: str
                for stored in crud_chat.list_messages(db, session.id)]
 
     crud_chat.add_message(db, session, "user", message)
+    db.commit()  # 답변을 기다리는 동안 DB 연결을 붙잡지 않도록 돌려준다
 
     return history, lesson_context
 
@@ -126,15 +129,18 @@ def send_message(session_id: int, request: MessageRequest,
         raise HTTPException(status_code=422, detail="질문 내용을 입력해주세요.")
 
     session = _require_session(db, session_id, user)
+    user_id = user.id
+    request_id = llm_usage_service.reserve(db, user_id)  # 거절된 질문은 저장하지 않는다
     history, lesson_context = _prepare_turn(db, session, request.message)
 
     try:
         answer, sources = tutor_agent.run_tutor(
             request.message, history, lesson_context,
-            trace={"user_id": user.id, "session_id": session_id})
+            trace={"user_id": user_id, "session_id": session_id})
     except tutor_agent.TutorError as e:
         # 원인 예외 메시지는 서버 로그로만 남기고, 클라이언트에는 일반 문구를 준다.
         print(f"  > [Chat] 답변 생성 실패: {e}")
+        llm_usage_service.mark_failed(db, request_id)
         raise HTTPException(status_code=502, detail=error_message(e)) from e
 
     sources = crud_lessons.resolve_source_lessons(db, sources)
@@ -152,16 +158,19 @@ def _sse(payload: dict) -> str:
 
 async def answer_stream(question: str, history: List[ChatTurn],
                         lesson_context: Optional[str], session_id: int,
-                        user_id: int, session_scope) -> AsyncIterator[str]:
+                        user_id: int, session_scope,
+                        request_id: int) -> AsyncIterator[str]:
     """토큰을 SSE로 흘리고, 끝나면 받아 둔 답변을 DB에 남긴다.
 
     요청 의존성이 준 DB 세션은 응답 본문이 끝나기 전에 닫힐 수 있으므로,
     저장은 `session_scope()`로 새 세션을 짧게 열어서 한다.
 
     중도 이탈(제너레이터 close)도 `finally`를 타므로 부분 답변이 보존된다.
+    한 글자도 받지 못하고 실패하면 하루 횟수를 돌려준다 (학습자가 직접 끊은 경우는 아니다).
     """
     chunks: List[str] = []
     sources: List[Dict] = []
+    failed = False
 
     try:
         async for event in tutor_agent.astream_tutor(
@@ -177,6 +186,7 @@ async def answer_stream(question: str, history: List[ChatTurn],
                 yield _sse({"type": "done", "sources": sources})
     except tutor_agent.TutorError as e:
         # 내부 오류 상세는 서버 로그로만. 클라이언트는 무한 대기 대신 error를 받는다.
+        failed = True
         print(f"  > [Chat] 스트리밍 답변 생성 실패: {e}")
         yield _sse({"type": "error", "detail": error_message(e)})
     finally:
@@ -187,19 +197,24 @@ async def answer_stream(question: str, history: List[ChatTurn],
                 if stored is not None:
                     crud_chat.add_message(
                         fresh_db, stored, "assistant", answer, sources)
+        elif failed:
+            with session_scope() as fresh_db:
+                llm_usage_service.mark_failed(fresh_db, request_id)
 
 
 @router.post("/sessions/{session_id}/stream")
-async def stream_message(session_id: int, request: MessageRequest,
-                         db: Session = Depends(get_db),
-                         user: User = Depends(get_current_user),
-                         session_scope=Depends(get_session_scope)):
+def stream_message(session_id: int, request: MessageRequest,
+                   db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user),
+                   session_scope=Depends(get_session_scope)):
     """질문에 대한 답변을 토큰 단위로 흘려보낸다 (Server-Sent Events).
 
     이벤트는 세 종류다.
       - `{"type":"token","content":"..."}` — 답변 조각
       - `{"type":"done","sources":[...]}` — 정상 종료
       - `{"type":"error","detail":"..."}` — 생성 실패 (연결은 정상 종료)
+
+    async def로 만들면 아래 DB 작업이 이벤트 루프를 막는다.
     """
     if not request.message.strip():
         raise HTTPException(status_code=422, detail="질문 내용을 입력해주세요.")
@@ -207,13 +222,14 @@ async def stream_message(session_id: int, request: MessageRequest,
     session = _require_session(db, session_id, user)
     # 스트림이 시작되면 요청 세션은 곧 닫히므로, 필요한 값은 지금 꺼내 둔다.
     user_id = user.id
+    request_id = llm_usage_service.reserve(db, user_id)  # 거절된 질문은 저장하지 않는다
 
     # 사용자 메시지는 스트림 시작 **전에** 저장한다 (클라이언트가 바로 끊어도 남도록)
     history, lesson_context = _prepare_turn(db, session, request.message)
 
     return StreamingResponse(
         answer_stream(request.message, history, lesson_context, session_id,
-                      user_id, session_scope),
+                      user_id, session_scope, request_id),
         media_type="text/event-stream",
         # 프록시가 SSE를 버퍼링하면 타이핑 효과가 사라진다.
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

@@ -131,6 +131,9 @@ def get_contexts_by_level(level: str) -> Dict[str, str]:
 
     Returns:
         Dict[str, str]: {'토픽 제목': '관련 문서 내용 전체'} 형태의 딕셔너리.
+
+    조회에 실패하면 예외를 그대로 올립니다. 빈 결과로 돌려주면 파이프라인이 "토픽이 모두
+    사라졌다"고 판단해 기존 레슨을 전부 숨깁니다.
     """
     print(f"  > [Qdrant] '{level}' 레벨의 모든 컨텍스트 검색 시작...")
 
@@ -141,33 +144,28 @@ def get_contexts_by_level(level: str) -> Dict[str, str]:
         print(f"  > [Qdrant] 오류: 유효하지 않은 레벨입니다: {level}")
         return {}
 
-    try:
-        lessons_by_title: Dict[str, list] = {}
-        offset = None
-        while True:
-            points, offset = qdrant_client.scroll(
-                collection_name=COLLECTION_NAME,
-                scroll_filter=scroll_filter,
-                limit=256,
-                offset=offset,
-                with_payload=True,
-            )
-            for point in points:
-                payload = point.payload or {}
-                title = payload.get('title')
-                if title:
-                    lessons_by_title.setdefault(title, []).append(payload.get('text', ''))
-            if offset is None:
-                break
+    lessons_by_title: Dict[str, list] = {}
+    offset = None
+    while True:
+        points, offset = qdrant_client.scroll(
+            collection_name=COLLECTION_NAME,
+            scroll_filter=scroll_filter,
+            limit=256,
+            offset=offset,
+            with_payload=True,
+        )
+        for point in points:
+            payload = point.payload or {}
+            title = payload.get('title')
+            if title:
+                lessons_by_title.setdefault(title, []).append(payload.get('text', ''))
+        if offset is None:
+            break
 
-        # 그룹화된 텍스트 조각들을 하나의 긴 컨텍스트 문자열로 합칩니다.
-        final_contexts = {}
-        for title, texts in lessons_by_title.items():
-            final_contexts[title] = "\n\n---\n\n".join(texts)
+    # 그룹화된 텍스트 조각들을 하나의 긴 컨텍스트 문자열로 합칩니다.
+    final_contexts = {}
+    for title, texts in lessons_by_title.items():
+        final_contexts[title] = "\n\n---\n\n".join(texts)
 
-        print(f"  > [Qdrant] '{level}' 레벨에서 {len(final_contexts)}개의 토픽 컨텍스트를 성공적으로 가져왔습니다.")
-        return final_contexts
-
-    except Exception as e:
-        print(f"  > [Qdrant] 오류 발생: {e}")
-        return {}
+    print(f"  > [Qdrant] '{level}' 레벨에서 {len(final_contexts)}개의 토픽 컨텍스트를 성공적으로 가져왔습니다.")
+    return final_contexts

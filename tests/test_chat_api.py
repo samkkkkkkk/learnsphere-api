@@ -308,7 +308,8 @@ def test_stream_saves_partial_on_early_close(client, db_session, auth_user,
 
     async def consume_first_token_then_close():
         stream_gen = chat_api.answer_stream(
-            "useState가 뭐야?", [], None, session_id, auth_user.id, _scope)
+            "useState가 뭐야?", [], None, session_id, auth_user.id, _scope,
+            request_id=0)
         first = await stream_gen.__anext__()
         await stream_gen.aclose()  # 클라이언트가 창을 닫은 상황
         return first
@@ -360,6 +361,8 @@ def test_stream_sends_error_event_when_agent_fails(client, monkeypatch, auth_hea
 @pytest.mark.parametrize("kind, expected", [
     ("too_large", "새 대화를 시작하거나"),   # 기다려도 해결되지 않으므로 다시 시도하라고 하지 않는다
     ("rate_limited", "1분쯤 뒤에"),
+    ("overloaded", "AI 서버가 혼잡해"),
+    ("timeout", "너무 늦어져"),
     ("unknown", "잠시 후 다시 시도해주세요"),
 ])
 def test_stream_error_message_matches_cause(client, monkeypatch, auth_headers, session_id,

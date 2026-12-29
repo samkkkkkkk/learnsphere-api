@@ -51,15 +51,32 @@ def get_generation(db: Session, generation_id: int) -> Optional[LessonGeneration
     return db.get(LessonGeneration, generation_id)
 
 
-def fail_generation(db: Session, generation_id: int, error: str = None) -> None:
+def fail_generation(db: Session, generation_id: int, error: str = None,
+                    failed_topics: list = None) -> None:
+    """세대를 실패로 끝낸다. 활성 레슨은 바꾸지 않는다.
+
+    failed_topics는 중단되기 전까지 실패한 토픽들이고, error는 중단된 원인이다.
+    """
     generation = db.get(LessonGeneration, generation_id)
     if generation is None:
         return
     generation.status = 'failed'
     generation.completed_at = datetime.now()
+    failures = (generation.failed_topics or []) + (failed_topics or [])
     if error:
-        generation.failed_topics = (generation.failed_topics or []) + [{"error": error}]
+        failures.append({"error": error})
+    generation.failed_topics = failures or None
     db.commit()
+
+
+def fail_interrupted_generations(db: Session, error: str) -> int:
+    """끝나지 않은 세대를 실패로 바꾸고 그 수를 반환한다 (서버 기동 시 호출)."""
+    generations = (db.query(LessonGeneration)
+                   .filter(LessonGeneration.status == 'running')
+                   .all())
+    for generation in generations:
+        fail_generation(db, generation.id, error=error)
+    return len(generations)
 
 
 # --- 레슨/버전 적재 (세대 진행 중, is_current 미변경) ---
@@ -103,6 +120,8 @@ def finalize_generation(db: Session, generation_id: int, failed_topics: list = N
     - 새 버전이 있는 레슨: 기존 current 해제 → 새 버전 current + 숨김 해제
     - 실패 토픽(failed_topics)의 레슨: 기존 current 유지 (부분 성공 허용)
     - 둘 다 아닌 활성 레슨: archived_at 설정 (토픽이 사라진 경우)
+
+    새 버전이 하나도 없으면 ValueError. 그대로 전환하면 기존 레슨이 모두 숨겨진다.
     """
     failed_topics = failed_topics or []
     generation = db.get(LessonGeneration, generation_id)
@@ -111,22 +130,23 @@ def finalize_generation(db: Session, generation_id: int, failed_topics: list = N
 
     new_versions = db.query(LessonVersion).filter(
         LessonVersion.generation_id == generation_id).all()
+    if not new_versions:
+        raise ValueError("새로 만든 레슨이 없어 기존 레슨을 유지합니다.")
     lesson_ids = [v.lesson_id for v in new_versions]
     now = datetime.now()
 
-    if lesson_ids:
-        db.query(LessonVersion).filter(
-            LessonVersion.lesson_id.in_(lesson_ids),
-            LessonVersion.is_current.is_(True),
-        ).update({LessonVersion.is_current: False}, synchronize_session=False)
-        db.flush()
-        db.query(LessonVersion).filter(
-            LessonVersion.generation_id == generation_id,
-        ).update({LessonVersion.is_current: True}, synchronize_session=False)
-        db.query(Lesson).filter(
-            Lesson.id.in_(lesson_ids),
-            Lesson.archived_at.isnot(None),
-        ).update({Lesson.archived_at: None}, synchronize_session=False)
+    db.query(LessonVersion).filter(
+        LessonVersion.lesson_id.in_(lesson_ids),
+        LessonVersion.is_current.is_(True),
+    ).update({LessonVersion.is_current: False}, synchronize_session=False)
+    db.flush()
+    db.query(LessonVersion).filter(
+        LessonVersion.generation_id == generation_id,
+    ).update({LessonVersion.is_current: True}, synchronize_session=False)
+    db.query(Lesson).filter(
+        Lesson.id.in_(lesson_ids),
+        Lesson.archived_at.isnot(None),
+    ).update({Lesson.archived_at: None}, synchronize_session=False)
 
     failed_keys = {(f.get('level'), slugify(f.get('topic', ''))) for f in failed_topics}
     lesson_id_set = set(lesson_ids)

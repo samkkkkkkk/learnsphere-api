@@ -152,7 +152,8 @@ class _StatusError(Exception):
         self.status_code = status_code
 
 
-@pytest.mark.parametrize("status, kind", [(413, "too_large"), (429, "rate_limited"), (500, "unknown")])
+@pytest.mark.parametrize("status, kind", [(413, "too_large"), (429, "rate_limited"),
+                                          (503, "overloaded"), (500, "unknown")])
 def test_llm_error_keeps_its_kind(tutor, status, kind, monkeypatch):
     class _BoomLLM:
         def invoke(self, messages):
