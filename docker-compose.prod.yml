@@ -43,6 +43,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-learnsphere}:${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 넣으세요}@db:5432/${POSTGRES_DB:-learnsphere}
       QDRANT_URL: http://qdrant:6333
       EMBEDDING_DEVICE: cpu
+      # 없으면 UTC라서 한국 시간 0~9시에 '오늘'이 어제로 계산된다 (연속 학습일, 이번 주 통계).
+      TZ: Asia/Seoul
       # Caddy가 알려 주는 사용자 IP를 쓴다. 없으면 모두 같은 IP로 보여 횟수 제한이 합산된다.
       FORWARDED_ALLOW_IPS: ${NETWORK_SUBNET:-172.28.0.0/24}
     volumes:
