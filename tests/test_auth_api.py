@@ -7,6 +7,7 @@ import pytest
 
 from app.core import auth
 from app.crud import crud_users
+from app.models.models import User
 
 SIGNUP = {
     "email": "new@example.com",
@@ -30,6 +31,19 @@ def test_signup_duplicate_email_returns_409(client, auth_user):
         **SIGNUP, "email": auth_user.email})
 
     assert response.status_code == 409
+
+
+def test_signup_same_email_in_other_case_returns_409(client, auth_user):
+    response = client.post("/api/v1/auth/signup", json={
+        **SIGNUP, "email": auth_user.email.upper()})
+
+    assert response.status_code == 409
+
+
+def test_signup_stores_email_in_lowercase(client, db_session):
+    client.post("/api/v1/auth/signup", json={**SIGNUP, "email": "New@Example.com"})
+
+    assert crud_users.get_by_email(db_session, "new@example.com").email == "new@example.com"
 
 
 def test_signup_invalid_email_returns_422(client):
@@ -77,6 +91,34 @@ def test_login_returns_token(client, auth_user):
 
     assert response.status_code == 200
     assert auth.decode_token(response.json()["access_token"]) == auth_user.id
+
+
+def _add_user(db, email, password):
+    """대소문자를 구분하던 때 가입한 계정을 만든다 (create_user는 소문자로 바꾼다)."""
+    user = User(email=email, password_hash=auth.hash_password(password), nickname="예전")
+    db.add(user)
+    db.commit()
+    return user
+
+
+def _login_id(client, email, password):
+    response = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    return auth.decode_token(response.json()["access_token"]) if response.is_success else None
+
+
+def test_login_ignores_email_case(client, auth_user, db_session):
+    old = _add_user(db_session, "Old.User@example.com", "password456")
+
+    assert _login_id(client, auth_user.email.capitalize(), "password123") == auth_user.id
+    assert _login_id(client, "old.user@example.com", "password456") == old.id
+
+
+def test_login_prefers_exact_email_when_only_case_differs(client, db_session):
+    upper = _add_user(db_session, "Twin@example.com", "password-upper")
+    lower = _add_user(db_session, "twin@example.com", "password-lower")
+
+    assert _login_id(client, "Twin@example.com", "password-upper") == upper.id
+    assert _login_id(client, "twin@example.com", "password-lower") == lower.id
 
 
 def test_login_wrong_password_returns_401(client, auth_user):
